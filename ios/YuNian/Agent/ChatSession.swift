@@ -290,6 +290,39 @@ final class ChatSession: ObservableObject {
     /// 人设 / 工具 / 安全门都用这个 —— 群聊时是发言者，单聊时是角色本身。
     private var personaId: Int64? { speakerId ?? companionId }
 
+    /// 引擎 `run_turn` 的 `companion_id`（加载人设 / 记忆作用域用）。
+    ///
+    /// ⚠️ 群聊**必须**是发言成员，不是群 id：
+    /// - 群 id 是**会话** id（落库、读历史用它）；
+    /// - 引擎拿 `companion_id` 去 `companions` 表加载人设
+    ///   （`native_gateway.load_companion_profile(companion_id)`）。
+    /// 传群 id 的话，引擎会当成某个同号角色（两张表各自自增，必然撞号）
+    /// 或查不到人设 —— 群里每位成员都会用别人的口吻，或完全没有设定。
+    var requestCompanionId: Int64? { personaId }
+
+    /// 落库的 `senderId`。
+    ///
+    /// - 单聊：两端恒 **0**（与 Android 一致，方向靠 `isFromUser` 区分）。
+    /// - 群聊：助手消息记发言成员（群里唯一能区分"谁说的"的依据）；
+    ///   用户消息恒 0。
+    ///
+    /// ⚠️ 群聊那轮把这里的旧值 `0` 全换成了 `personaId`，而 `personaId`
+    /// 在单聊里等于角色 id —— 结果单聊用户/助手消息的 senderId 变成了角色 id，
+    /// 与 Android 的 0 契约分叉。这里按会话类型分开算。
+    nonisolated static func storedSenderId(conversationType: MessageRepository.ConversationType,
+                                           personaId: Int64?,
+                                           isFromUser: Bool) -> Int64 {
+        guard conversationType == .group, !isFromUser else { return 0 }
+        return personaId ?? 0
+    }
+
+    /// 本会话是否已经成功装载过历史（`loadHistory` 成功跑完一次）。
+    ///
+    /// 为什么需要：会话可由快捷指令等非聊天页入口创建，
+    /// 它们拿到的会话如果从没装载过历史，进聊天页时又会因
+    /// 「复用会话」跳过装载 —— 页面一片空白、发消息也没有上下文。
+    private(set) var hasLoadedHistory = false
+
     /// 发送一条用户消息并驱动一轮 Agent 回合。
     /// 把附件落盘，返回文件名（写进 `message_bodies.linkString`）。
     ///
@@ -396,8 +429,9 @@ final class ChatSession: ObservableObject {
                     conversationId: conversationId,
                     conversationType: conversationType,
                     isFromUser: true,
-                    // 群聊时记发言成员（单聊恒 0，行为不变）
-                    senderId: personaId.map { $0 } ?? 0,
+                    senderId: Self.storedSenderId(conversationType: conversationType,
+                                                  personaId: personaId,
+                                                  isFromUser: true),
                     // 附件类型决定落库的 type：无附件 = TEXT，音频 = AUDIO，
                     // 视频 = VIDEO，其余（图片）= IMAGE。与 Android 的枚举名一致。
                     type: attachmentFileName == nil ? Self.textType
@@ -594,7 +628,9 @@ final class ChatSession: ObservableObject {
         }
         let sink = environment.streamSink
         let toolHost = environment.toolHost
-        let companionId = self.companionId
+        // ⚠️ 引擎按 companion_id 加载人设：群聊必须是**当前发言成员**，
+        // 不是会话所在的群 id（见 `requestCompanionId` 的注释）。
+        let engineCompanionId = requestCompanionId
 
         // 清掉上一回合残留的工具调用明细（BACKLOG E4）。
         // 回合串行，正常不会残留；确认后重跑会复用同一个宿主，清一次更稳。
@@ -655,7 +691,7 @@ final class ChatSession: ObservableObject {
             AgentHostThreading.turnQueue.async {
                 let outcome = runtime.runTurnStream(
                     request: request,
-                    companionId: companionId,
+                    companionId: engineCompanionId,
                     toolHost: toolHost,
                     sink: sink
                 )
@@ -1191,13 +1227,20 @@ final class ChatSession: ObservableObject {
             workingMemoryLimit: contextSettings.workingMemoryLimit,
             toolNames: toolNames
         )
-        let profile = ContextProbe.makeProfile(environment.defaultCompanion,
+        // 群聊要采集发言成员自己的画像与 GROUP 作用域 —— 与真实回合一致
+        // （`requestCompanionId` / `requestGroupId`），不能用「默认角色 + 单聊」。
+        let speaker: CompanionRepository.Companion? = {
+            guard let id = personaId, let repo = environment.companions else { return nil }
+            return try? repo.fetch(id: id)
+        }()
+        let profile = ContextProbe.makeProfile(speaker ?? environment.defaultCompanion,
                                                role: environment.agentRole)
         return TurnReceipt.captureManifest(
             orchestrator: orchestrator,
             companion: profile,
-            companionId: companionId,
-            groupId: nil,
+            companionId: personaId,
+            groupId: GroupChatOrchestrator.requestGroupId(conversationType: conversationType,
+                                                          companionId: companionId),
             query: query,
             options: options,
             toolNames: toolNames,
@@ -1294,8 +1337,9 @@ final class ChatSession: ObservableObject {
                 conversationId: companionId ?? 0,
                 conversationType: conversationType,
                 isFromUser: isFromUser,
-                // 群聊时记发言成员（单聊恒 0，行为不变）
-                    senderId: personaId.map { $0 } ?? 0,
+                senderId: Self.storedSenderId(conversationType: conversationType,
+                                              personaId: personaId,
+                                              isFromUser: isFromUser),
                 type: Self.textType,
                 content: text,
                 searchContent: ""
@@ -1389,8 +1433,9 @@ final class ChatSession: ObservableObject {
                     conversationId: companionId ?? 0,
                     conversationType: conversationType,
                     isFromUser: false,
-                    // 群聊时记发言成员（单聊恒 0，行为不变）
-                    senderId: personaId.map { $0 } ?? 0,
+                    senderId: Self.storedSenderId(conversationType: conversationType,
+                                                  personaId: personaId,
+                                                  isFromUser: false),
                     type: Self.textType,
                     content: text,
                     searchContent: text,
@@ -1422,8 +1467,9 @@ final class ChatSession: ObservableObject {
                         conversationId: companionId ?? 0,
                         conversationType: conversationType,
                         isFromUser: false,
-                        // 群聊时记发言成员（单聊恒 0，行为不变）
-                    senderId: personaId.map { $0 } ?? 0,
+                        senderId: Self.storedSenderId(conversationType: conversationType,
+                                                      personaId: personaId,
+                                                      isFromUser: false),
                         type: Self.reasoningType,
                         content: reasoning,
                         searchContent: "",
@@ -1537,11 +1583,30 @@ final class ChatSession: ObservableObject {
         return true
     }
 
+    /// 追加一条**只在内存里**的用户消息：不落库、不显示给用户。
+    ///
+    /// 用途：主动留言的触发语。`AgentTurnRequest` 没有独立的 `query` 字段 ——
+    /// 本轮"说了什么"只能靠 `history_json` 的最后一条 user 消息承载。
+    /// 而主动留言的触发语按设计要求不落库（否则重启后多一条用户气泡）、
+    /// 也不显示。把它塞进内存历史，模型才会知道"现在该主动说句话"。
+    func appendTransientUserMessage(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        messages.append(Message(role: .user, text: trimmed))
+    }
+
     func loadHistory(from environment: AppEnvironment, limit: Int = 100) {
-        guard companionId != nil else { return }     // 未绑定伴侣无从查
         guard let repo = messageRepository(for: environment) else { return }
+        loadHistory(from: repo, limit: limit)
+    }
+
+    /// 从仓储装载历史（不依赖 `AppEnvironment`，便于群聊/主动留言/测试直接复用）。
+    func loadHistory(from repo: MessageRepository, limit: Int = 100) {
+        guard let companionId else { return }     // 未绑定伴侣无从查
         guard let rows = try? repo.history(
-            conversationId: companionId ?? 0, type: conversationType, limit: limit) else { return }
+            conversationId: companionId, type: conversationType, limit: limit) else { return }
+        // 读库成功（哪怕为空）就算装载过：避免"空库 = 没装载"而被反复查询。
+        hasLoadedHistory = true
         guard !rows.isEmpty else { return }
 
         // ⚠️ 去重必须优先按**库行 id**。
@@ -1700,8 +1765,9 @@ final class ChatSession: ObservableObject {
                 conversationId: companionId ?? 0,
                 conversationType: conversationType,
                 isFromUser: false,
-                // 群聊时记发言成员（单聊恒 0，行为不变）
-                    senderId: personaId.map { $0 } ?? 0,
+                senderId: Self.storedSenderId(conversationType: conversationType,
+                                              personaId: personaId,
+                                              isFromUser: false),
                 type: Self.imageType,
                 content: "[图片]",
                 searchContent: prompt

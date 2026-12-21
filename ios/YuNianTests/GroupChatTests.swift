@@ -213,6 +213,79 @@ final class GroupChatTests: XCTestCase {
         XCTAssertEqual(GroupChatOrchestrator.nameMapJSON([]), "{}")
     }
 
+    /// 群聊成员会话必须能看到群历史（含用户刚发的那句 + 前面成员的回复）。
+    ///
+    /// `AgentTurnRequest` 没有独立的 query 字段 —— 本轮输入只能靠
+    /// `history_json` 的最后一条 user 消息承载。群聊每轮给每位成员新建
+    /// `ChatSession`，若不先 `loadHistory` 就会拿空历史去请求模型。
+    @MainActor
+    func testMemberSessionSeesGroupHistory() throws {
+        let (database, dir) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let messages = MessageRepository(database: database)
+        let groupId: Int64 = 9
+
+        try messages.insert(conversationId: groupId, conversationType: .group,
+                            isFromUser: true, senderId: 0, type: "TEXT",
+                            content: "今晚吃什么", searchContent: "今晚吃什么", timestamp: 1_000)
+
+        // 第一位发言的成员：此刻群里只有用户刚发的那句 —— 历史必须以 user 消息收尾，
+        // 否则模型根本看不到本轮输入（旧实现的历史是空的）。
+        let first = GroupChatOrchestrator.makeMemberSession(
+            groupId: groupId,
+            speaker: GroupChatOrchestrator.Member(id: 11, name: "小鱼"),
+            repository: messages
+        )
+        XCTAssertTrue(first.hasLoadedHistory)
+        let firstHistory = first.historyForRequest(limit: 20).history
+        XCTAssertEqual(firstHistory.last?.role, .user, "本轮用户消息要在最后一条 user 消息里")
+        XCTAssertEqual(firstHistory.last?.content, "今晚吃什么")
+
+        // 第一位成员回复落库后，第二位成员的新会话要能看到这句回复（串行"接着说"）。
+        try messages.insert(conversationId: groupId, conversationType: .group,
+                            isFromUser: false, senderId: 11, type: "TEXT",
+                            content: "我想吃火锅", searchContent: "我想吃火锅", timestamp: 2_000)
+        let second = GroupChatOrchestrator.makeMemberSession(
+            groupId: groupId,
+            speaker: GroupChatOrchestrator.Member(id: 22, name: "阿岚"),
+            repository: messages
+        )
+        XCTAssertEqual(second.requestCompanionId, 22, "引擎用的 companion_id 是当前发言成员")
+        let history = second.historyForRequest(limit: 20).history
+        XCTAssertTrue(history.contains { $0.role == .user && $0.content == "今晚吃什么" },
+                      "用户本轮的话要在历史里")
+        XCTAssertTrue(history.contains { $0.content == "我想吃火锅" },
+                      "前面成员的发言也要在历史里")
+    }
+
+    /// 群聊发给引擎的 companion_id 必须是**当前发言成员**，不是群 id。
+    ///
+    /// 引擎拿它去 `companions` 表加载人设；传群 id 会撞上同号角色
+    /// （两张表各自自增），所有成员都用同一个人的口吻说话。
+    @MainActor
+    func testRequestCompanionIdIsSpeakerForGroup() {
+        let group = ChatSession(companionId: 9, conversationType: .group, speakerId: 42)
+        XCTAssertEqual(group.requestCompanionId, 42)
+        let single = ChatSession(companionId: 7)
+        XCTAssertEqual(single.requestCompanionId, 7, "单聊不变：角色自己")
+    }
+
+    /// 单聊 senderId 两端恒 0（Android 契约）；群聊只有助手消息记发言成员。
+    func testStoredSenderIdSeparatesSingleAndGroup() {
+        XCTAssertEqual(ChatSession.storedSenderId(conversationType: .chat, personaId: 7,
+                                                  isFromUser: true), 0,
+                       "单聊用户消息恒 0（不能写角色 id）")
+        XCTAssertEqual(ChatSession.storedSenderId(conversationType: .chat, personaId: 7,
+                                                  isFromUser: false), 0,
+                       "单聊助手消息恒 0（不能写角色 id）")
+        XCTAssertEqual(ChatSession.storedSenderId(conversationType: .group, personaId: 42,
+                                                  isFromUser: false), 42,
+                       "群聊助手消息记发言成员")
+        XCTAssertEqual(ChatSession.storedSenderId(conversationType: .group, personaId: 42,
+                                                  isFromUser: true), 0,
+                       "群聊用户消息恒 0")
+    }
+
     // MARK: - 名册从库里来（第 278 轮）
 
     /// 这一节守的是一件事：**名册真的会从库里读出来并下发**。

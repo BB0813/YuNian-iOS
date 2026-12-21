@@ -70,6 +70,11 @@ struct SendMessageIntent: AppIntent {
         }
 
         let (session, _, _) = env.chatSession(for: companion.id)
+        // 快捷指令不会经过聊天页：这里必须自己灌历史，否则新建会话的
+        // 内存历史是空的 —— 模型收不到任何上下文（连刚才那句话也在 history 里）。
+        if !session.hasLoadedHistory {
+            session.loadHistory(from: env, limit: 100)
+        }
         await session.send(text, in: env)
 
         if let error = session.lastError {

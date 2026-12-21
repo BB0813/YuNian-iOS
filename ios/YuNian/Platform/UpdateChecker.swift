@@ -54,6 +54,12 @@ enum UpdateChecker {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
     }
 
+    /// 当前构建号（`CFBundleVersion`）。本项目的 `MARKETING_VERSION + 构建号`
+    /// 与 tag `v<version>-ios-beta.<构建号>` 一一对应（见 project.yml 注释）。
+    static var currentBuild: String {
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+    }
+
     /// 查最新 Release。
     ///
     /// - Note: 用 `/releases` 而不是 `/releases/latest` —— 后者**不返回预发布版本**，
@@ -83,17 +89,27 @@ enum UpdateChecker {
             }
 
             let releases = try JSONDecoder().decode([Release].self, from: data)
-            // 列表按发布时间倒序，取第一个非预发布；没有就退回第一个。
-            guard let latest = releases.first(where: { !$0.prerelease }) ?? releases.first else {
+            // 按**版本大小**挑最新，而不是信列表顺序（GitHub 按创建时间排，
+            // 补发旧版本 Release 就会排到最前）。没有可解析的 tag 才算真的没有发布。
+            let latest = releases
+                .compactMap { release -> (Release, ReleaseVersion)? in
+                    guard let v = parseReleaseVersion(release.tagName) else { return nil }
+                    return (release, v)
+                }
+                .max { compareRelease($0.1, $1.1) < 0 }
+            guard let latest else {
                 return .failed("还没有发布过版本")
             }
 
-            let latestVersion = normalize(latest.tagName)
-            guard let latestURL = URL(string: latest.htmlUrl) else {
+            let latestTag = latest.0.tagName
+            let latestVersion = displayVersion(latestTag)
+            guard let latestURL = URL(string: latest.0.htmlUrl) else {
                 return .failed("发布页地址无效")
             }
 
-            if compare(latestVersion, current) > 0 {
+            if isUpdateAvailable(latestTag: latestTag,
+                                 currentVersion: current,
+                                 currentBuild: currentBuild) {
                 return .updateAvailable(current: current, latest: latestVersion, url: latestURL)
             }
             return .upToDate(current: current)
@@ -140,5 +156,85 @@ enum UpdateChecker {
             if x != y { return x < y ? -1 : 1 }
         }
         return 0
+    }
+
+    // MARK: - 含 Beta 序号的完整版本
+
+    /// 完整版本：`v1.0.0-ios-beta.6` → 数字段 `[1,0,0]` + `beta = 6`。
+    ///
+    /// `beta == nil` 表示正式版。正式版比同号 beta 新
+    /// （`1.0.0` > `1.0.0-beta.6`），beta 之间按序号数字比
+    /// （`beta.10` > `beta.9`，不是字符串比）。
+    struct ReleaseVersion: Equatable {
+        var numbers: [Int]
+        var beta: Int?
+    }
+
+    /// 解析 tag / 版本串。解析不出数字段返回 nil。
+    static func parseReleaseVersion(_ raw: String) -> ReleaseVersion? {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("v") || s.hasPrefix("V") { s.removeFirst() }
+        let lower = s.lowercased()
+        var beta: Int?
+        if let range = lower.range(of: "beta") {
+            let tail = lower[range.upperBound...]
+            let digits = tail.drop { !$0.isNumber }.prefix { $0.isNumber }
+            if let n = Int(digits) { beta = n }
+        }
+        let numeric = s.prefix { $0.isNumber || $0 == "." }
+        let numbers = numeric.split(separator: ".").compactMap { Int($0) }
+        guard !numbers.isEmpty else { return nil }
+        return ReleaseVersion(numbers: numbers, beta: beta)
+    }
+
+    static func compareRelease(_ a: ReleaseVersion, _ b: ReleaseVersion) -> Int {
+        let count = max(a.numbers.count, b.numbers.count)
+        for i in 0..<count {
+            let x = i < a.numbers.count ? a.numbers[i] : 0
+            let y = i < b.numbers.count ? b.numbers[i] : 0
+            if x != y { return x < y ? -1 : 1 }
+        }
+        switch (a.beta, b.beta) {
+        case (nil, nil):
+            return 0
+        case (nil, .some):
+            return 1      // 正式版 > 同号 beta
+        case (.some, nil):
+            return -1
+        case let (.some(x), .some(y)):
+            return x == y ? 0 : (x < y ? -1 : 1)
+        }
+    }
+
+    /// 当前安装的完整版本。
+    ///
+    /// ⚠️ 本项目 Beta 的构建号**就是** beta 序号（`1.0.0 (5)` ↔ `v1.0.0-ios-beta.5`），
+    /// 所以 `CFBundleVersion` 非空时作为 beta 序号参与比较。
+    /// 之前只拿 `CFBundleShortVersionString`（恒为 `1.0.0`）比 —— 所有 Beta
+    /// 被 normalize 成同一个 `1.0.0`，用户永远只看到「已是最新」。
+    static func installedVersion(version: String, build: String) -> ReleaseVersion? {
+        guard var v = parseReleaseVersion(version) else { return nil }
+        if v.beta == nil, let n = Int(build.trimmingCharacters(in: .whitespaces)), n > 0 {
+            v.beta = n
+        }
+        return v
+    }
+
+    /// 远端 tag 是否比当前安装的新。
+    static func isUpdateAvailable(latestTag: String,
+                                  currentVersion: String,
+                                  currentBuild: String) -> Bool {
+        guard let latest = parseReleaseVersion(latestTag),
+              let current = installedVersion(version: currentVersion, build: currentBuild) else {
+            return false
+        }
+        return compareRelease(latest, current) > 0
+    }
+
+    /// 给界面看的版本名：`v1.0.0-ios-beta.6` → `1.0.0-beta.6`；正式版 `1.0.0`。
+    static func displayVersion(_ tag: String) -> String {
+        guard let v = parseReleaseVersion(tag) else { return normalize(tag) }
+        let base = v.numbers.map(String.init).joined(separator: ".")
+        return v.beta.map { "\(base)-beta.\($0)" } ?? base
     }
 }

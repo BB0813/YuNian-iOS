@@ -38,9 +38,19 @@ struct GlobalSearchHit: Identifiable, Equatable {
         let sql = """
             SELECT m.id AS id, m.conversationId AS conversationId,
                    LOWER(m.conversationType) AS kind, m.timestamp AS ts,
-                   b.content AS content, c.name AS companionName, g.name AS groupName
-            FROM messages m
-            LEFT JOIN message_bodies b ON b.messageId = m.id
+                   COALESCE(hot_b.content, cold_b.content) AS content,
+                   c.name AS companionName, g.name AS groupName
+            FROM (
+                SELECT id, conversationId, conversationType, timestamp, type, 1 AS isHot
+                FROM messages
+                UNION ALL
+                SELECT id, conversationId, conversationType, timestamp, type, 0 AS isHot
+                FROM archived_messages
+            ) m
+            LEFT JOIN message_bodies hot_b
+                   ON m.isHot = 1 AND hot_b.messageId = m.id
+            LEFT JOIN archived_message_bodies cold_b
+                   ON m.isHot = 0 AND cold_b.messageId = m.id
             LEFT JOIN companions c
                    ON c.id = m.conversationId AND LOWER(m.conversationType) = 'chat'
             LEFT JOIN chat_groups g

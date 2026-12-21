@@ -51,6 +51,9 @@ struct MeView: View {
     @State private var isCheckingUpdate = false
     @State private var updateSummary: String?
     @State private var updateIsGood = false
+    /// 查到新版本时待用户确认打开的 Release 页（不再查到就直接把 App 切走）。
+    @State private var updateURL: URL?
+    @State private var updateLatest = ""
     private let log = Logger(subsystem: "com.yunian.ai", category: "update")
 
     var body: some View {
@@ -98,6 +101,20 @@ struct MeView: View {
             }
         }
         .tint(YNTheme.palette(scheme).accent)
+        .alert("发现新版本", isPresented: Binding(
+            get: { updateURL != nil },
+            set: { if !$0 { updateURL = nil } }
+        )) {
+            Button("去下载") {
+                if let url = updateURL {
+                    Task { _ = await UIApplication.shared.open(url) }
+                }
+                updateURL = nil
+            }
+            Button("稍后", role: .cancel) { updateURL = nil }
+        } message: {
+            Text("可前往 GitHub Releases 下载 \(updateLatest)。")
+        }
     }
 
     /// 导航栏右上角的 App 锁。
@@ -792,10 +809,9 @@ struct MeView: View {
         case let .updateAvailable(current, latest, url):
             updateSummary = "有新版本 \(latest)"
             updateIsGood = false
-            // 用系统浏览器打开 Release 页 —— 没有 App Store 链接可用。
-            // ⚠️ iOS 18 起 `UIApplication.open(_:)` 是 async 的，
-            // 不写 `await` 编译报 `expression is 'async' but is not marked with 'await'`。
-            _ = await UIApplication.shared.open(url)
+            // 先问一句再切 App：检查更新不该在用户没点「去下载」时就把页面切到浏览器。
+            updateLatest = latest
+            updateURL = url
             log.notice("发现新版本 \(latest, privacy: .public)（当前 \(current, privacy: .public)）")
         case let .upToDate(current):
             updateSummary = "已是最新 \(current)"

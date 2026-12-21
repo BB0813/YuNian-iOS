@@ -24,6 +24,9 @@ struct GlobalSearchView: View {
     /// 解析逻辑在 `GlobalSearchHit`（可测：D11 就是这段 SQL 的 join 条件错了）。
     @State private var results: [GlobalSearchHit] = []
     @State private var isSearching = false
+    /// 正在跑的搜索任务。连续输入时取消上一次 ——
+    /// 否则旧关键词的查询晚回来会盖掉新关键词的结果（结果与输入框对不上）。
+    @State private var searchTask: Task<Void, Never>?
 
     // 第 260 轮起 `YNTheme` 全用系统语义色，浅深自动切换 —— 不需要判断 scheme。
     private var textPrimary: Color { YNTheme.palette(scheme).textPrimary }
@@ -121,25 +124,33 @@ struct GlobalSearchView: View {
         .onChange(of: query) { _, newValue in
             runSearch(newValue)
         }
+        .onDisappear {
+            searchTask?.cancel()
+            searchTask = nil
+        }
     }
 
     // MARK: - 搜索
 
     private func runSearch(_ keyword: String) {
+        searchTask?.cancel()
+        searchTask = nil
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let database = environment.database else {
             results = []
+            isSearching = false
             return
         }
         isSearching = true
-        Task {
-            defer { isSearching = false }
-            do {
-                let ids = try database.searchMessageIds(matching: trimmed, limit: 100)
-                results = try GlobalSearchHit.load(ids: ids, database: database)
-            } catch {
-                results = []
-            }
+        searchTask = Task {
+            // 120ms 防抖：连续打字时不必每个字都打一次 FTS。
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
+            let ids = (try? database.searchMessageIds(matching: trimmed, limit: 100)) ?? []
+            let loaded = (try? GlobalSearchHit.load(ids: ids, database: database)) ?? []
+            guard !Task.isCancelled else { return }
+            results = loaded
+            isSearching = false
         }
     }
 }

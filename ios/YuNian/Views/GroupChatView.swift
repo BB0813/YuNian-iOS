@@ -619,15 +619,22 @@ struct GroupChatView: View {
         // 用完就丢，不在这里接一手就永远没人看得见。
         // 只报第一个：三个成员同时失败（比如没配 API）报三遍是噪音。
         var firstFailure: String?
+        guard let messageRepo = environment.messages else {
+            notice = "群聊历史读不到（数据库未就绪），本次未生成回复"
+            return
+        }
 
         for member in order {
             // ⚠️ 三个 id 各司其职，不能混：
             //   companionId = 群 id（消息落进群会话）
             //   speakerId   = 当前成员（引擎按它加载人设）
             // 混用会让群消息写进某个人的私聊，或所有成员同一口吻。
-            let session = ChatSession(companionId: groupId,
-                                      conversationType: .group,
-                                      speakerId: member.id)
+            //
+            // ⚠️ 每位成员每轮都是新会话，必须先灌入群历史：
+            // 否则模型收到的 history_json 是空的（连用户这句话都送不到）。
+            let session = GroupChatOrchestrator.makeMemberSession(
+                groupId: groupId, speaker: member, repository: messageRepo
+            )
             await session.send(text, attachment: attachment, in: environment,
                                insertUserMessage: false,
                                appendUserMessage: false)

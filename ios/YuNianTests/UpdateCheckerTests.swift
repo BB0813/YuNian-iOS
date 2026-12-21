@@ -99,4 +99,53 @@ final class UpdateCheckerTests: XCTestCase {
         // 与当前 1.0.0 相比应判定为"已是最新"，不该反复提示更新。
         XCTAssertEqual(UpdateChecker.compare(normalized[0], "1.0.0"), 0)
     }
+
+    // MARK: - 含 Beta 序号的比较（用户永远看不到新 Beta 的修复）
+
+    func test_betaTagIsParsed() {
+        XCTAssertEqual(UpdateChecker.parseReleaseVersion("v1.0.0-ios-beta.6"),
+                       UpdateChecker.ReleaseVersion(numbers: [1, 0, 0], beta: 6))
+        XCTAssertEqual(UpdateChecker.parseReleaseVersion("1.2.3"),
+                       UpdateChecker.ReleaseVersion(numbers: [1, 2, 3], beta: nil))
+    }
+
+    /// `1.0.0 (5)` 对上 `v1.0.0-ios-beta.6` → 有新版本。
+    /// 旧实现把两个都归一化成 `1.0.0`，永远答「已是最新」。
+    func test_newerBetaIsUpdateForInstalledBeta() {
+        XCTAssertTrue(UpdateChecker.isUpdateAvailable(
+            latestTag: "v1.0.0-ios-beta.6", currentVersion: "1.0.0", currentBuild: "5"))
+        XCTAssertTrue(UpdateChecker.isUpdateAvailable(
+            latestTag: "v1.0.0-ios-beta.10", currentVersion: "1.0.0", currentBuild: "5"))
+    }
+
+    func test_sameOrOlderBetaIsNotUpdate() {
+        XCTAssertFalse(UpdateChecker.isUpdateAvailable(
+            latestTag: "v1.0.0-ios-beta.5", currentVersion: "1.0.0", currentBuild: "5"))
+        XCTAssertFalse(UpdateChecker.isUpdateAvailable(
+            latestTag: "v1.0.0-ios-beta.4", currentVersion: "1.0.0", currentBuild: "5"),
+            "旧 Beta 不该被当成新版本")
+    }
+
+    /// beta.10 比 beta.9 新 —— 按字符串比会相反。
+    func test_betaNumbersCompareNumerically() {
+        XCTAssertTrue(UpdateChecker.isUpdateAvailable(
+            latestTag: "v1.0.0-ios-beta.10", currentVersion: "1.0.0", currentBuild: "9"))
+        XCTAssertFalse(UpdateChecker.isUpdateAvailable(
+            latestTag: "v1.0.0-ios-beta.9", currentVersion: "1.0.0", currentBuild: "10"))
+    }
+
+    func test_numericVersionStillWinsOverBeta() {
+        XCTAssertTrue(UpdateChecker.isUpdateAvailable(
+            latestTag: "v1.0.1-ios-beta.1", currentVersion: "1.0.0", currentBuild: "5"))
+        XCTAssertFalse(UpdateChecker.isUpdateAvailable(
+            latestTag: "v1.0.0-ios-beta.99", currentVersion: "1.0.1", currentBuild: "1"))
+    }
+
+    /// 正式版比同号 beta 新；显示名带上 beta 序号。
+    func test_stableReleaseBeatsSameNumberedBetaAndDisplay() {
+        XCTAssertTrue(UpdateChecker.isUpdateAvailable(
+            latestTag: "v1.0.0", currentVersion: "1.0.0", currentBuild: "5"))
+        XCTAssertEqual(UpdateChecker.displayVersion("v1.0.0-ios-beta.6"), "1.0.0-beta.6")
+        XCTAssertEqual(UpdateChecker.displayVersion("1.0.0"), "1.0.0")
+    }
 }

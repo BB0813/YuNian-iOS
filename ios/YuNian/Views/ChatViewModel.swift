@@ -352,13 +352,15 @@ final class ChatViewModel: ObservableObject {
             appearance = ChatAppearance.load(from: repo)
         }
 
-        if reusedSession {
+        if reusedSession, session.hasLoadedHistory {
             // ⚠️ 复用会话时**不要重新灌历史**：
             // 上一轮可能还在流式，`messages` 里已经有它；重灌会把正在跑的那条挤掉。
             // 阶段直接按会话当前状态推。
             phase = session.isRunning ? phase : .idle
             updatePhase()
         } else {
+            // 新会话，或会话由非聊天页入口创建且从未装载过历史（快捷指令）——
+            // 后者若不补灌，ChatView 会直接继承空消息数组显示成空白页。
             phase = .booting
             session.loadHistory(from: environment, limit: 100)
             updatePhase()
@@ -984,7 +986,7 @@ final class ChatViewModel: ObservableObject {
 
     private func updatePhase() {
         if phase == .stopping, session.isRunning { return }
-        let wasIdle = phase == .idle
+        let previous = phase
         if !session.isRunning {
             phase = .idle
         } else if streamingText.isEmpty {
@@ -996,7 +998,13 @@ final class ChatViewModel: ObservableObject {
         // 那一行刚刚落库，不刷新的话新回复头上要等下次进页面才出现模型名。
         // 加 `wasIdle` 判断是因为 `updatePhase` 在一次回合里会被调用很多次，
         // 每次都查库没有必要。
-        if !wasIdle, phase == .idle { refreshTurnMeta() }
+        if previous != .idle, phase == .idle {
+            refreshTurnMeta()
+            // 回复结束时补一次已读：若用户中途离开再回来，复用的是同一个会话，
+            // 原先那个 sendTask 的收尾（markRead）已随旧 ViewModel 一起没了 ——
+            // 不补的话"刚看完的回复"在列表/角标上仍算未读。
+            if previous != .booting { markRead() }
+        }
         syncLiveActivity()
     }
 

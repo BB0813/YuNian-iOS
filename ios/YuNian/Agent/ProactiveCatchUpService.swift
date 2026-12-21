@@ -26,6 +26,7 @@ enum ProactiveCatchUpService {
     static func runIfDue(environment: AppEnvironment) async -> Int {
         guard let repo = environment.apiConfigs,
               let companions = try? environment.companions?.fetchAll(),
+              let messageRepo = environment.messages,
               !companions.isEmpty else { return 0 }
 
         let now = Date()
@@ -37,9 +38,9 @@ enum ProactiveCatchUpService {
 
             let trigger = ProactiveAutomation.triggerText(
                 topic: rule.topic, scheduledAt: scheduled, now: now)
-            let session = ChatSession(companionId: companion.id)
-            // 加载历史：让角色"接着上次的话"说，而不是凭空开口（更像本人）。
-            session.loadHistory(from: environment, limit: 30)
+            let session = makeSession(companionId: companion.id,
+                                      trigger: trigger,
+                                      repository: messageRepo)
             let countBefore = session.messages.count
             await session.send(trigger, in: environment,
                                insertUserMessage: false,
@@ -68,5 +69,22 @@ enum ProactiveCatchUpService {
             log.info("角色 \(companion.id) 补发一条（turn \(turnId.prefix(8), privacy: .public)）")
         }
         return delivered
+    }
+
+    /// 造一份用于补发的会话：先灌历史（让角色接着上次说），
+    /// 再把触发语作为一条**只在内存里的** user 消息塞进去。
+    ///
+    /// ⚠️ 触发语必须进上下文：`AgentTurnRequest` 没有独立的 query 字段，
+    /// 模型只看得到 `history_json`。只传 `send(trigger, appendUserMessage: false)`
+    /// 而不塞消息的话，模型根本收不到"现在该主动说句话"的指令。
+    @MainActor
+    static func makeSession(companionId: Int64,
+                            trigger: String,
+                            repository: MessageRepository,
+                            historyLimit: Int = 30) -> ChatSession {
+        let session = ChatSession(companionId: companionId)
+        session.loadHistory(from: repository, limit: historyLimit)
+        session.appendTransientUserMessage(trigger)
+        return session
     }
 }

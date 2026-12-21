@@ -140,4 +140,37 @@ final class ProactiveAutomationTests: XCTestCase {
         XCTAssertFalse(label.contains("9:00"), "不该混用设备时区的时刻，实际：\(label)")
         XCTAssertTrue(label.contains("今天"), "两个时刻在 UTC 下仍是同一天")
     }
+
+    /// 主动留言的触发语必须真的进本轮上下文。
+    ///
+    /// `AgentTurnRequest` 没有独立 query 字段，模型只看 `history_json`。
+    /// 触发语按设计不落库、不显示，但若连内存历史都没塞，模型收到的就是
+    /// 一段没有新用户消息的旧对话 —— 根本不知道该"主动说一句"。
+    @MainActor
+    func testMakeSessionPutsTriggerIntoModelHistoryWithoutPersisting() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("proactive_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let database = try YuNianDatabase(databaseURL: dir.appendingPathComponent("yunian_database"))
+        let repo = MessageRepository(database: database)
+
+        try repo.insert(conversationId: 7, conversationType: .chat, isFromUser: true,
+                        senderId: 0, type: "TEXT", content: "在吗", searchContent: "在吗",
+                        timestamp: 1_000)
+        try repo.insert(conversationId: 7, conversationType: .chat, isFromUser: false,
+                        senderId: 0, type: "TEXT", content: "在的", searchContent: "在的",
+                        timestamp: 2_000)
+        let trigger = "（这是你在 9:00 想主动说的一句话）"
+
+        let session = ProactiveCatchUpService.makeSession(
+            companionId: 7, trigger: trigger, repository: repo, historyLimit: 30
+        )
+        let history = session.historyForRequest(limit: 30).history
+        XCTAssertEqual(history.last?.role, .user)
+        XCTAssertEqual(history.last?.content, trigger, "触发语必须是模型的最后一条 user 消息")
+        XCTAssertTrue(history.contains { $0.content == "在吗" }, "历史还要在")
+        XCTAssertEqual(try repo.count(conversationId: 7, conversationType: .chat), 2,
+                       "触发语只在内存里，不能落库变成用户气泡")
+    }
 }

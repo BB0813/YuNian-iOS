@@ -199,14 +199,17 @@ final class AppLockModel: ObservableObject {
     private func setEnabled(_ value: Bool, environment: AppEnvironment) {
         _ = try? environment.apiConfigs?.setMetaValue(value ? "1" : "0", forKey: Self.key)
         enabled = value
-        if !value {
+        if value {
+            // 开启前刚通过一次本人验证 —— 本次前台视为已解锁。
+            // 否则紧接着的 `.active` / 本次回调会把刚开好的锁立刻又锁上，
+            // 用户要连续验证两次。
             isLocked = false
-            failureCount = 0
+            unlockedThisForeground = true
         } else {
-            // 刚开锁的瞬间也要求验证一次（本次会话已解锁则不重复）
-            if !unlockedThisForeground { isLocked = true }
+            isLocked = false
+            unlockedThisForeground = false
+            failureCount = 0
         }
-        unlockedThisForeground = false
     }
 
     func handleScenePhase(_ phase: ScenePhase) {

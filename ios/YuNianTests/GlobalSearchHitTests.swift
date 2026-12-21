@@ -95,4 +95,26 @@ final class GlobalSearchHitTests: XCTestCase {
         XCTAssertEqual(found.count, 1, "群没了，消息还在 —— 搜索仍应能搜到")
         XCTAssertEqual(found.first?.name, "已解散的群")
     }
+
+    /// 归档（>5000 条后由维护任务移入 archived_messages）的旧消息也要搜得到。
+    ///
+    /// FTS 索引不随归档移动（rowid 仍是 messageId），但 `GlobalSearchHit` 原先
+    /// 只查 `messages` 热表 —— 命中的 rowid 被静默丢掉，用户看到「0 条结果」。
+    func testArchivedMessageIsStillSearchable() throws {
+        let (database, messages, companions, _, dir) = try makeEnv()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let companionId = try companions.create(name: "甲", personality: "x")
+        try messages.insert(conversationId: companionId, conversationType: .chat,
+                            isFromUser: true, senderId: 0, type: "TEXT",
+                            content: "归档里的话", searchContent: "归档里的话")
+        let moved = try messages.archiveOldMessages(conversationId: companionId,
+                                                    type: .chat, retainCount: 0)
+        XCTAssertEqual(moved, 1, "前提：消息已从热表移入归档表")
+
+        let found = try hits(database, matching: "归档里的话")
+        XCTAssertEqual(found.count, 1, "归档消息被搜到时不该被静默丢弃")
+        XCTAssertEqual(found.first?.text, "归档里的话")
+        XCTAssertEqual(found.first?.name, "甲")
+    }
 }

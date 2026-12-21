@@ -124,6 +124,15 @@ private struct ChatViewContent: View {
                     .onChange(of: model.displayPhase) { _, phase in
                         if phase == .typing { scrollToBottom(reader) }
                     }
+                    .onAppear {
+                        // 历史可能在页面出现前就已经灌好（复用了快捷指令创建并已装载历史的会话）——
+                        // 这时消息数不会再从 0 变到 N，`onChange` 不会触发，必须在这里补一次首次落位。
+                        if !didInitialScroll, !model.displayMessages.isEmpty {
+                            handleMessageCountChange(old: 0,
+                                                     new: model.displayMessages.count,
+                                                     reader: reader)
+                        }
+                    }
                     .overlay(alignment: .bottom) {
                         VStack(spacing: 8) {
                             if let focusNotice {

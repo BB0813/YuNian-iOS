@@ -123,4 +123,28 @@ enum GroupChatOrchestrator {
         let offset = turnIndex % members.count
         return Array(members[offset...] + members[..<offset])
     }
+
+    /// 给一位群成员造一份**带群历史**的会话。
+    ///
+    /// ## 为什么必须灌历史
+    /// 群聊每轮给每位成员都新建一个 `ChatSession`，而 `historyForRequest()`
+    /// 只读内存里的 `messages`。不先 `loadHistory` 的话：
+    /// - 用户刚发的那句话（已落库）不在历史里；
+    /// - 前面成员的发言也不在；
+    /// - 而 `AgentTurnRequest` **没有独立的 query 字段** —— 本轮输入只能靠
+    ///   `history_json` 的最后一条 user 消息承载。
+    /// 结果就是模型收到空历史，只能凭空回复。
+    ///
+    /// 每位成员调用时重新读库，所以后发言的人自然能看到前面成员的刚写进来的回复。
+    @MainActor
+    static func makeMemberSession(groupId: Int64,
+                                  speaker: Member,
+                                  repository: MessageRepository,
+                                  limit: Int = 100) -> ChatSession {
+        let session = ChatSession(companionId: groupId,
+                                  conversationType: .group,
+                                  speakerId: speaker.id)
+        session.loadHistory(from: repository, limit: limit)
+        return session
+    }
 }
