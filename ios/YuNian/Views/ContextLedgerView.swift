@@ -93,8 +93,10 @@ struct ContextLedgerView: View {
             // 主数字：本机估算。它是这一页唯一该被"大字"强调的数字。
             HStack(alignment: .firstTextBaseline, spacing: YNTheme.Space.sm) {
                 Text(Self.format(ledger.estimate.tokens))
-                    .font(YNTheme.Display.hero)
-                    .tracking(YNTheme.Display.heroTracking)
+                    // v6：不再用 `Font.system(size: 34)` —— 那是固定字号（**T1**），
+                    // 动态字体调大时这个"全页唯一的大数字"反而不会跟着变大。
+                    // `.largeTitle` 就是 34pt Regular，量级不变。
+                    .font(YNTheme.TextStyle.pageTitle.weight(.semibold))
                     .foregroundStyle(c.textPrimary)
                     .monospacedDigit()
                 Text("Token（本机估算）")

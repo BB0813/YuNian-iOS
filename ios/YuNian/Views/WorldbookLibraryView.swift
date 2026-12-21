@@ -31,10 +31,7 @@ struct WorldbookLibraryView: View {
         let enabledCount = books.filter(\.enabled).count
         return List {
             // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeader(kicker: "能力", title: "世界书")
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+            YNPageHeaderRow(kicker: "能力", title: "世界书")
 
             if books.isEmpty {
                 emptySection(c)
@@ -70,13 +67,7 @@ struct WorldbookLibraryView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
-        .navigationTitle("")
-        .ynNavAnchor("世界书")
-        .navigationBarTitleDisplayMode(.inline)
-        .tint(c.accent)
+        .ynPage(anchor: "世界书")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showImporter = true } label: {
@@ -313,7 +304,7 @@ struct WorldbookDetailView: View {
                         Text("不注入")
                     }
                 }
-                if let notice { Text(notice).font(.caption).foregroundStyle(c.textSecondary) }
+                YNNoticeSection(text: notice)
             } header: {
                 Text("状态")
             } footer: {
@@ -664,9 +655,7 @@ struct WorldbookImportView: View {
                 }
             }
 
-            if let notice {
-                Section { Text(notice).font(.caption).foregroundStyle(c.textSecondary) }
-            }
+            YNNoticeSection(text: notice)
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)

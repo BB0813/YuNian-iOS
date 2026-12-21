@@ -171,20 +171,13 @@ struct GroupChatView: View {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if history.isEmpty {
                         // 空态给**出路**：这一屏唯一要做的事就是开口。
-                        VStack(spacing: 8) {
-                            Image(systemName: "person.3")
-                                .font(.largeTitle)
-                                .foregroundStyle(c.textTertiary)
-                            Text("群里有 \(members.count) 位")
-                                .font(.subheadline)
-                                .foregroundStyle(c.textSecondary)
-                            Text(members.map(\.name).joined(separator: "、"))
-                                .font(.caption)
-                                .foregroundStyle(c.textTertiary)
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 80)
+                        // v6：改用系统 `ContentUnavailableView`（与单聊、列表页同款）。
+                        YNEmptyState(
+                            icon: "person.3",
+                            title: "群里有 \(members.count) 位",
+                            message: members.map(\.name).joined(separator: "、")
+                        )
+                        .padding(.top, 48)
                     }
 
                     ForEach(history, id: \.messageId) { row in
@@ -245,20 +238,18 @@ struct GroupChatView: View {
             }
             .overlay(alignment: .bottom) {
                 if let focusNotice {
-                    Text(focusNotice)
-                        .font(.footnote)
-                        .foregroundStyle(c.textPrimary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(.regularMaterial, in: Capsule())
+                    // v6：与单聊同一份提示条（原来这里是自绘胶囊）
+                    YNToast(text: focusNotice)
                         .padding(.bottom, 10)
-                        .task {
+                        .transition(.opacity)
+                        .id(focusNotice)
+                        .task(id: focusNotice) {
                             try? await Task.sleep(nanoseconds: 3_500_000_000)
+                            guard self.focusNotice == focusNotice else { return }
                             withAnimation(.easeIn(duration: 0.3)) {
                                 self.focusNotice = nil
                             }
                         }
-                        .transition(.opacity)
                 }
             }
         }
@@ -309,10 +300,15 @@ struct GroupChatView: View {
             Text(text)
                 .font(.body)
                 .foregroundStyle(isUser ? c.onAccent : c.textPrimary)
-                .padding(.horizontal, 13)
-                .padding(.vertical, 9)
+                .lineSpacing(2)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                // v6：圆角与单聊同一个 token（原来群里是 16、单聊是 18，
+                // 同一个 App 的两种气泡形状）。
                 .background(isUser ? c.userBubble : c.surface,
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            in: RoundedRectangle(cornerRadius: YNTheme.Radius.bubble,
+                                                 style: .continuous))
+                .ynElevation(isUser ? YNTheme.Elevation.card : YNTheme.Elevation.bubble)
                 .frame(maxWidth: UIScreen.main.bounds.width * 0.72,
                        alignment: isUser ? .trailing : .leading)
 
@@ -366,7 +362,6 @@ struct GroupChatView: View {
 
     private func composer(_ c: YNTheme.Palette) -> some View {
         VStack(spacing: 0) {
-            Divider().opacity(0.4)
             if let notice {
                 Text(notice)
                     .font(.caption2)
@@ -419,10 +414,22 @@ struct GroupChatView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(c.surface, in: Capsule())
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .padding(.horizontal, YNTheme.Space.lg)
+            .padding(.vertical, YNTheme.Space.sm)
         }
-        .background(.regularMaterial)
+        // v6：输入栏材质与单聊统一 —— `.bar` + 顶部 0.5pt 分隔线。
+        // `.bar` 会随下方内容做模糊，并自动响应 Reduce Transparency；
+        // 之前这里用的是 `.regularMaterial`（不带分隔线），两条聊天页输入栏长得不一样。
+        .background {
+            Rectangle()
+                .fill(.bar)
+                .ignoresSafeArea(edges: .bottom)
+        }
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(c.separator)
+                .frame(height: YNTheme.Space.hairline)
+        }
     }
 
     private var canSend: Bool {

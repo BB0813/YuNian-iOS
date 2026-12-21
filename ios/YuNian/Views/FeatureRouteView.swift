@@ -26,10 +26,7 @@ struct FeatureRouteView: View {
         let c = YNTheme.palette(scheme)
         List {
             // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeader(kicker: "AI 能力", title: "用途线路")
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+            YNPageHeaderRow(kicker: "AI 能力", title: "用途线路")
 
             Section {
                 ForEach(FeaturePurpose.allCases) { purpose in
@@ -61,12 +58,7 @@ struct FeatureRouteView: View {
                 Text("「推理引擎」= Rust Agent 在建库后自己读；「本机」= iOS 的 HTTP 客户端直连。两者都读同一批配置。")
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
-        .navigationTitle("")
-        .ynNavAnchor("用途线路")
-        .navigationBarTitleDisplayMode(.inline)
+        .ynPage(anchor: "用途线路")
         .onAppear { reload() }
     }
 

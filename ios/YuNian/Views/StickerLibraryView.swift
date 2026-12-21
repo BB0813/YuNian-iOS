@@ -39,21 +39,13 @@ struct StickerLibraryView: View {
 
         List {
             // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeader(kicker: "对话风格", title: "表情库")
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+            YNPageHeaderRow(kicker: "对话风格", title: "表情库")
 
             importSection
             librarySection
             if let status { statusSection(status, colors: c) }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
-        .navigationTitle("")
-        .ynNavAnchor("表情库")
-        .navigationBarTitleDisplayMode(.inline)
+        .ynPage(anchor: "表情库")
         .onAppear { reload() }
         .onChange(of: pickerItem) { _, item in
             guard let item else { return }

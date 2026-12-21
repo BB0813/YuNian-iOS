@@ -87,7 +87,8 @@ struct CorridorDrawer: View {
                 ], startPoint: .top, endPoint: .bottom))
                 .ignoresSafeArea()
                 // 投影向右：抽屉是"从左推进来的"，光从右上来。
-                .shadow(color: .black.opacity(0.18), radius: 22, x: 10, y: 0)
+                // v6：投影参数收进 `YNTheme.Elevation.drawer`（不再在这里写死）。
+                .ynElevation(YNTheme.Elevation.drawer)
                 // 深色下投影是黑上叠黑 = 看不见，边界会糊掉；
                 // 补一根 0.5pt 的发丝线，只在暗色下承担"这是边缘"的活。
                 // （浅色下它有投影就够了 —— 所以这里跟 colorScheme 走。）
@@ -137,9 +138,11 @@ struct CorridorDrawer: View {
                 onClose()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .semibold))
+                    // 语义字号（**T1**：不写死 pt），细笔画靠 `.semibold` 而不是小字号
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(c.textTertiary)
-                    .frame(width: 32, height: 32)
+                    .frame(width: YNTheme.Size.hitTargetCompact,
+                           height: YNTheme.Size.hitTargetCompact)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -208,7 +211,7 @@ struct CorridorDrawer: View {
                     } label: {
                         HStack(spacing: YNTheme.Space.md) {
                             YNAvatarHalo(avatarURL: row.avatarUrl, name: row.name,
-                                         size: 30, unread: false)
+                                         size: YNTheme.Size.avatarDrawer, unread: false)
                             Text(row.name)
                                 .font(.subheadline)
                                 .foregroundStyle(c.textPrimary)
@@ -251,9 +254,9 @@ struct CorridorDrawer: View {
 
     /// 一行"图标 + 标题 + 副标题"。
     ///
-    /// 图标带 `accentSoft` 底方块（30×30，圆角 9）：上一版是裸 SF Symbol，
-    /// 与下面的角色头像混在一起，读者看不出"这几行是动作、那几行是人"。
-    /// 底色块把它们归成另一类元素，同时给整块面板补上唯一的一点颜色。
+    /// 图标带品牌浅底方块：裸 SF Symbol 与下面的角色头像混在一起，
+    /// 读者看不出"这几行是动作、那几行是人"。底色块把它们归成另一类元素。
+    /// v6：图标块改用 `YNIconTile`（与设置行同一个实现，尺寸走 `YNTheme.Size`）。
     private func actionRow(icon: String,
                            title: String,
                            subtitle: String,
@@ -264,14 +267,7 @@ struct CorridorDrawer: View {
             onClose()
         } label: {
             HStack(spacing: YNTheme.Space.md) {
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(c.accent)
-                    .frame(width: 30, height: 30)
-                    .background(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(c.accentSoft)
-                    )
+                YNIconTile(systemName: icon, size: YNTheme.Size.iconTileCompact)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
                         .font(.subheadline)

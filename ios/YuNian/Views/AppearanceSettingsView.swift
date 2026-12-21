@@ -69,7 +69,7 @@ struct AppearanceSettingsView: View {
 
     /// 字号四档。rawValue = 入库字符串。
     ///
-    /// `previewPointSize` **只用于本页的示例渲染**：给用户一个"档位差距肉眼可见"
+    /// `previewDynamicTypeSize` **只用于本页的示例渲染**：给用户一个"档位差距肉眼可见"
     /// 的预览。对话页真正按档换算字号是接线方的事 —— 本页只承诺
     /// "档位越高字越大"，不承诺具体 pt（两边都写死数值的话，改档时容易各自漂移）。
     enum FontScaleChoice: String, CaseIterable, Identifiable {
@@ -86,14 +86,18 @@ struct AppearanceSettingsView: View {
             }
         }
 
-        /// 预览字号（示意值）：以 iOS 正文 17pt 为「标准」基准，各档拉开明显档差，
-        /// 不实际切到对话页也能看出区别。
-        var previewPointSize: CGFloat {
+        /// 预览档位：与 `RootView.AppearanceFontScale` 的映射**逐档一致**，
+        /// 预览看到的就是选完之后聊天正文的样子。
+        ///
+        /// v6 之前这里用 `Font.system(size: 14/17/20/24)` 画示例 ——
+        /// 那是固定字号（**T1**），而且与真正生效的 `.dynamicTypeSize` 是两套口径：
+        /// 用户在系统里把字号调到最大时，这个"预览"纹丝不动，说的就不是真话了。
+        var previewDynamicTypeSize: DynamicTypeSize {
             switch self {
-            case .small:    return 14
-            case .standard: return 17
-            case .large:    return 20
-            case .xlarge:   return 24
+            case .small:    return .medium
+            case .standard: return .large
+            case .large:    return .xLarge
+            case .xlarge:   return .xxLarge
             }
         }
     }
@@ -110,26 +114,14 @@ struct AppearanceSettingsView: View {
         NavigationStack {
             Form {
             // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeader(kicker: "对话风格", title: "外观与字号")
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+            YNPageHeaderRow(kicker: "对话风格", title: "外观与字号")
 
                 effectNoteSection(c)
                 themeSection(c)
                 fontScaleSection(c)
-                if let notice {
-                    Section {
-                        Text(notice).font(.caption).foregroundStyle(c.textSecondary)
-                    }
-                }
+                YNNoticeSection(text: notice)
             }
-            .scrollContentBackground(.hidden)
-            .background(YNCanvas())
-            .navigationTitle("")
-            .ynNavAnchor("外观与字号")
-            .navigationBarTitleDisplayMode(.inline)
-            .tint(c.accent)
+            .ynPage(anchor: "外观与字号")
             .onAppear(perform: load)
         }
     }
@@ -206,10 +198,11 @@ struct AppearanceSettingsView: View {
                             Text(choice.title)
                                 .font(.footnote.weight(.medium))
                                 .foregroundStyle(c.textPrimary)
-                            // 该档的**实际预览字号**（见 FontScaleChoice 注释）：
+                            // 该档的**实际预览**（见 FontScaleChoice 注释）：
                             // "这段文字长什么样"就是选它之后聊天正文的样子。
                             Text("今天过得怎么样？")
-                                .font(.system(size: choice.previewPointSize))
+                                .font(.body)
+                                .dynamicTypeSize(choice.previewDynamicTypeSize)
                                 .foregroundStyle(c.textSecondary)
                                 .lineLimit(1)
                         }

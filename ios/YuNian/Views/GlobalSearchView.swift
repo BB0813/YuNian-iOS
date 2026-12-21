@@ -70,16 +70,10 @@ struct GlobalSearchView: View {
                                 HStack(spacing: 6) {
                                     // 群聊命中给个「群」标签：只写名字时，
                                     // 群里那句和同名角色的私聊那句在列表里长得一模一样。
+                                    // v6：标签走 `YNBadge(.tag)`（quaternary 底 + 4pt 圆角），
+                                    // 不再是自绘描边 —— 描边标签在全 App 里只有这一处。
                                     if hit.kind == .group {
-                                        Text("群")
-                                            .font(.caption2)
-                                            .foregroundStyle(textTertiary)
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1)
-                                            .overlay {
-                                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                                    .strokeBorder(textTertiary.opacity(0.35), lineWidth: 0.5)
-                                            }
+                                        YNBadge(text: "群", style: .tag)
                                     }
                                     Text(hit.name)
                                         .font(.subheadline.weight(.medium))
@@ -110,6 +104,7 @@ struct GlobalSearchView: View {
         .background(YNCanvas())
         .navigationTitle("搜索消息")
         .navigationBarTitleDisplayMode(.inline)
+        .tint(YNTheme.palette(scheme).accent)
         // ⚠️ 第 285 轮：`placement` 必须显式指定。
         //
         // 用默认值时搜索栏藏在导航栏抽屉里，**要下拉才出现** —— 而这个页面存在的

@@ -43,11 +43,8 @@ struct StickerPreviewView: View {
                 factsSection(c)
                 dangerSection(c)
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(YNCanvas())
+            .ynListCanvas()
             .navigationTitle("预览")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }

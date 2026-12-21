@@ -32,10 +32,7 @@ struct MemoryIndexView: View {
         let c = YNTheme.palette(scheme)
         return List {
             // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeader(kicker: "记忆", title: "语义索引")
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+            YNPageHeaderRow(kicker: "记忆", title: "语义索引")
 
             Section {
                 LabeledContent("记忆总数", value: "\(status.total) 条")
@@ -92,17 +89,9 @@ struct MemoryIndexView: View {
                      : "去「我 → 用途线路 → 向量嵌入」选一条渠道后，这里就能点了。")
             }
 
-            if let notice {
-                Section { Text(notice).font(.caption).foregroundStyle(c.textSecondary) }
-            }
+            YNNoticeSection(text: notice)
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
-        .navigationTitle("")
-        .ynNavAnchor("语义索引")
-        .navigationBarTitleDisplayMode(.inline)
-        .tint(c.accent)
+        .ynPage(anchor: "语义索引")
         .onAppear(perform: refresh)
     }
 

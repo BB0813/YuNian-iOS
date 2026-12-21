@@ -135,20 +135,19 @@ private struct ChatViewContent: View {
                     }
                     .overlay(alignment: .bottom) {
                         VStack(spacing: 8) {
+                            // v6：定位说明与"新消息"按钮都走统一提示条，
+                            // 不再是这里自绘的胶囊（胶囊在本 App 只留给真正的按钮）。
                             if let focusNotice {
-                                Text(focusNotice)
-                                    .font(.footnote)
-                                    .foregroundStyle(c.textPrimary)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 10)
-                                    .background(.regularMaterial, in: Capsule())
-                                    .task {
+                                YNToast(text: focusNotice)
+                                    .transition(.opacity)
+                                    .id(focusNotice)
+                                    .task(id: focusNotice) {
                                         try? await Task.sleep(nanoseconds: 3_500_000_000)
+                                        guard self.focusNotice == focusNotice else { return }
                                         withAnimation(.easeIn(duration: 0.3)) {
                                             self.focusNotice = nil
                                         }
                                     }
-                                    .transition(.opacity)
                             }
                             if unseenCount > 0 && !isNearBottom {
                                 newMessagesButton(reader: reader, colors: c)
@@ -362,23 +361,18 @@ private struct ChatViewContent: View {
             Text(deletePreview)
         }
         // 一行会自己消失的提示（删除结果 / 被中断的角色）。
-        .overlay(alignment: .top) {
-            if let notice = model.notice ?? model.interruptedCompanionName.map({ "\($0) 的回复已中断（同时只支持一位角色生成）" }) {
-                Text(notice)
-                    .font(.footnote)
-                    .foregroundStyle(c.textPrimary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.regularMaterial,
-                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .padding(.top, YNTheme.Space.sm)
-                    .transition(.opacity)
-                    .id(notice)
-                    .task {
-                        try? await Task.sleep(nanoseconds: 3_000_000_000)
-                        model.notice = nil
-                    }
-            }
+        // v6：形状与会话列表、群聊页统一（`YNToast`），自动清空仍由 ViewModel 负责
+        // （它同时被 `interruptedCompanionName` 拼出来，不是单一 Binding）。
+        .ynToast(text: model.notice ?? model.interruptedCompanionName.map { "\($0) 的回复已中断（同时只支持一位角色生成）" },
+                 alignment: .top,
+                 padding: YNTheme.Space.sm)
+        // 只读 `ynToast(text:)` 不会自己清 `model.notice` ——
+        // 这里补回原来的 3 秒自动清空（否则删除提示会一直挂在页面顶部）。
+        .task(id: model.notice) {
+            guard let value = model.notice else { return }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard model.notice == value else { return }
+            model.notice = nil
         }
         .task { await model.appear() }
         .onDisappear { model.disappear() }
@@ -859,73 +853,27 @@ private struct ChatViewContent: View {
     }
 
     private func errorNotice(_ text: String, colors c: YNTheme.Palette) -> some View {
-        HStack(alignment: .top, spacing: YNTheme.Space.sm) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.footnote)
-                .foregroundStyle(c.warning)
-                .accessibilityHidden(true)
-
-            Text(text)
-                .font(.footnote)
-                .foregroundStyle(c.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
+        // v6：内联提示块只有 `YNInlineNotice` 一份实现（图标 + 文字 + 重试 + 关闭）。
+        // 之前这里是聊天页自绘的一份 HStack，尺寸、圆角、底色都与其它提示块不同。
+        YNInlineNotice(
+            text: text,
+            kind: .warning,
             // 第 246 轮：失败时给「重试」—— 原样重发刚才那条，
             // 不读当前草稿（用户此刻可能已经改了输入框）。
-            if model.failedTurn != nil {
-                Button {
-                    model.retryFailedTurn()
-                } label: {
-                    Text("重试")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(c.accent)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("重新发送")
-            }
-
-            Button {
+            action: model.failedTurn != nil
+                ? (label: "重试", accessibilityLabel: "重新发送",
+                   perform: { model.retryFailedTurn() })
+                : nil,
+            onDismiss: {
                 model.clearError()
                 model.discardFailedTurn()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(c.textSecondary)
-                    .frame(width: 44, height: 44)   // 命中区下限，见约束文档 C4
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("关闭提示")
-        }
-        .padding(.leading, YNTheme.Space.md)
-        .padding(.vertical, YNTheme.Space.xs)
-        .background(c.surfaceElevated, in: RoundedRectangle(cornerRadius: YNTheme.Radius.notice, style: .continuous))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("提示：\(text)")
+        )
     }
 
     private func loadingRows(colors c: YNTheme.Palette) -> some View {
-        VStack(spacing: YNTheme.Space.sm) {
-            ForEach(0..<3, id: \.self) { index in
-                HStack {
-                    if index == 1 { Spacer(minLength: 72) }
-                    // ⚠️ 第 284 轮：骨架条原来用 `c.surfaceElevated`（#F2F2F7），
-                    // 而画布是 #ECE8F7 起 —— 两者差 1~2 级，浅色下**完全看不见**，
-                    // "首次进页面正在读历史"于是表现成一片空白，比不画骨架更糟。
-                    // 骨架属于"占位内容"，用主色的低透明度，深浅色都成立。
-                    RoundedRectangle(cornerRadius: YNTheme.Radius.bubbleImage, style: .continuous)
-                        .fill(Color.primary.opacity(0.07))
-                        .frame(width: index == 0 ? 210 : 150, height: index == 2 ? 64 : 48)
-                    if index != 1 { Spacer(minLength: 72) }
-                }
-            }
-        }
-        .padding(.top, YNTheme.Space.md)
-        .padding(.horizontal, YNTheme.Space.lg)
-        .accessibilityHidden(true)
+        // v6：骨架条收进 `YNChatSkeleton`（与群聊、搜索态共用同一份）。
+        YNChatSkeleton(rows: 3)
     }
 
     private func typingItem(colors c: YNTheme.Palette) -> some View {
@@ -964,35 +912,11 @@ private struct ChatViewContent: View {
 
     /// 思考过程（过程态）。
     ///
-    /// ## 层级原则：过程必须比内容**安静**
-    /// 上一版用 `surfaceElevated` —— 而它比助手气泡的 `surface` **更亮**，
-    /// 于是"过程"成了整屏最响的元素（真机截图确认）。层级是反的。
-    ///
-    /// 现在：底色改用 `surface` 的 **40% 半透明**（向画布方向退半步，
-    /// 比任何气泡都弱），字号降到 `.caption`，图标与箭头统一 tertiary。
-    /// 目标是让它读起来像**附注**，而不是一条消息。
+    /// v6：与「已落地的思考过程」合并成同一个 `YNReasoningBlock` ——
+    /// 这两份实现除了展开状态存在哪（`@State` vs `Set<UUID>`）之外，
+    /// 底色、字号、图标、圆角、padding 全部一样，是典型的"同一件事写两遍"。
     private func reasoningItem(colors c: YNTheme.Palette) -> some View {
-        DisclosureGroup(isExpanded: $reasoningExpanded) {
-            Text(model.displayReasoning)
-                .font(.caption)
-                .foregroundStyle(c.textTertiary)
-                .textSelection(.enabled)
-                .padding(.top, YNTheme.Space.sm)
-        } label: {
-            Label("思考过程", systemImage: "brain")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(c.textTertiary)
-        }
-        .tint(c.textTertiary)
-        .padding(.horizontal, YNTheme.Space.md)
-        .padding(.vertical, YNTheme.Space.sm)
-        .background(
-            // 系统做法：次要块用 `tertiarySystemFill`（不是把卡片色降透明度 ——
-            // 半透明叠在系统分组底色上会混出脏色）。
-            RoundedRectangle(cornerRadius: YNTheme.Radius.notice, style: .continuous)
-                .fill(Color(uiColor: .tertiarySystemFill))
-        )
-        .accessibilityLabel(reasoningExpanded ? "收起思考过程" : "展开思考过程")
+        YNReasoningBlock(text: model.displayReasoning, isExpanded: $reasoningExpanded)
     }
 
     /// 已落地的思考过程。
@@ -1001,8 +925,8 @@ private struct ChatViewContent: View {
     /// （含 duration），只有负 ID 那条是临时流态 —— 即**持久保留**。
     /// 因此这里不再"回复一完就消失"，而是跟着那轮消息一起回看。
     private func persistedReasoning(_ text: String, messageID: UUID, colors c: YNTheme.Palette) -> some View {
-        let isExpanded = expandedReasoning.contains(messageID)
-        return DisclosureGroup(
+        YNReasoningBlock(
+            text: text,
             isExpanded: Binding(
                 get: { expandedReasoning.contains(messageID) },
                 set: { expanded in
@@ -1010,27 +934,7 @@ private struct ChatViewContent: View {
                     else { expandedReasoning.remove(messageID) }
                 }
             )
-        ) {
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(c.textTertiary)
-                .textSelection(.enabled)
-                .padding(.top, YNTheme.Space.sm)
-        } label: {
-            Label("思考过程", systemImage: "brain")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(c.textTertiary)
-        }
-        .tint(c.textTertiary)
-        .padding(.horizontal, YNTheme.Space.md)
-        .padding(.vertical, YNTheme.Space.sm)
-        .background(
-            // 系统做法：次要块用 `tertiarySystemFill`（不是把卡片色降透明度 ——
-            // 半透明叠在系统分组底色上会混出脏色）。
-            RoundedRectangle(cornerRadius: YNTheme.Radius.notice, style: .continuous)
-                .fill(Color(uiColor: .tertiarySystemFill))
         )
-        .accessibilityLabel(isExpanded ? "收起思考过程" : "展开思考过程")
     }
 
     private var assistantBubbleShape: some Shape {
@@ -1305,8 +1209,7 @@ private struct MessageBubble: View {
                                 : YNTheme.Elevation.Spec(color: .clear, radius: 0, y: 0))
                             : (hasVisualContent
                                 ? YNTheme.Elevation.Spec(color: .clear, radius: 0, y: 0)
-                                : YNTheme.Elevation.Spec(color: Color.black.opacity(0.05),
-                                                         radius: 6, y: 1))
+                                : YNTheme.Elevation.bubble)
                     )
                     .contextMenu {
                     if !message.text.isEmpty, message.imageData == nil, !message.isSticker {
@@ -1411,7 +1314,9 @@ private struct MessageBubble: View {
                         .font(.body)
                         .foregroundStyle(isSelected ? colors.accent : colors.textTertiary)
                         .padding(4)
-                        .background(.white.opacity(0.9), in: Circle())
+                        // v6：底改用系统卡片色（原来写死 `.white.opacity(0.9)` ——
+                        // 深色模式下是一颗白点在深色气泡上，与整屏语义色无关）
+                        .background(colors.surface, in: Circle())
                         .accessibilityHidden(true)
                     Spacer()
                 }
@@ -1432,7 +1337,8 @@ private struct MessageBubble: View {
         } label: {
             HStack(spacing: YNTheme.Space.sm) {
                 Image(systemName: "play.rectangle.fill")
-                    .font(.system(size: 34))
+                    // v6：语义字号，不写死 34pt（**T1**）
+                    .font(.largeTitle)
                     .foregroundStyle(tint)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("视频")

@@ -53,12 +53,10 @@ struct GroupSettingsView: View {
             // 这一页的导航栏本来就有常显的「群设置」（它同时是"保存并退出"
             // 这一动作的上下文），所以**不加** `.ynNavAnchor` ——
             // 否则滚动后导航栏会从「群设置」跳成群名，同一页里两套标题打架。
-            YNPageHeader(kicker: "群聊",
-                         title: savedName.isEmpty ? "未命名群聊" : savedName,
-                         subtitle: "\(memberIds.count) 位成员 · 发言顺序每轮轮转")
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+            YNPageHeaderRow(
+                kicker: "群聊",
+                title: savedName.isEmpty ? "未命名群聊" : savedName,
+                subtitle: "\(memberIds.count) 位成员 · 发言顺序每轮轮转")
 
             Section {
                 TextField("群名（可留空）", text: $name)
@@ -124,18 +122,10 @@ struct GroupSettingsView: View {
                 Text("危险操作")
             }
 
-            if let notice {
-                Section {
-                    Text(notice).font(.caption).foregroundStyle(c.warning)
-                }
-            }
+            YNNoticeSection(text: notice, tint: c.warning)
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
+        .ynListCanvas()
         .navigationTitle("群设置")
-        .navigationBarTitleDisplayMode(.inline)
-        .tint(c.accent)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("完成") {

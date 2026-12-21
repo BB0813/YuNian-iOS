@@ -302,7 +302,9 @@ struct AppLockOverlay: View {
 
             VStack(spacing: YNTheme.Space.lg) {
                 Image(systemName: model.enabled ? "lock.fill" : "exclamationmark.lock")
-                    .font(.system(size: 44, weight: .light))
+                    // v6：语义字号 + 无细体（原来 `.system(size: 44, weight: .light)`
+                    // 同时违反 **T1** 与 **T2**）
+                    .font(.largeTitle)
                     .foregroundStyle(c.accent)
                     .accessibilityHidden(true)
 

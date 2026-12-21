@@ -43,10 +43,7 @@ struct ConversationImportView: View {
         let c = YNTheme.palette(scheme)
         return List {
             // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeader(kicker: "迁移", title: "导入聊天记录")
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+            YNPageHeaderRow(kicker: "迁移", title: "导入聊天记录")
 
             fileSection(c)
             if !conversations.isEmpty {
@@ -54,21 +51,9 @@ struct ConversationImportView: View {
                 targetSection(c)
                 summarySection(c)
             }
-            if let notice {
-                Section {
-                    Text(notice)
-                        .font(.caption)
-                        .foregroundStyle(c.textSecondary)
-                }
-            }
+            YNNoticeSection(text: notice)
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
-        .navigationTitle("")
-        .ynNavAnchor("导入聊天记录")
-        .navigationBarTitleDisplayMode(.inline)
-        .tint(c.accent)
+        .ynPage(anchor: "导入聊天记录")
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("取消") { dismiss() }

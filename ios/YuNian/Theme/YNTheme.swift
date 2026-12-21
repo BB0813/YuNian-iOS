@@ -1,37 +1,44 @@
 import SwiftUI
 import UIKit
 
-/// 予念 iOS · 设计 token（第 260 轮：改为**系统语义色**）
+/// 予念 iOS · 设计 token（v6「墨与紫」）。
 ///
-/// ## 为什么重写
-/// 旧版 `Palette` 是一套**自造色板**（暖夜紫罗兰 + 蜜琥珀 + 双光源画布），
-/// 与 iOS 系统控件放在一起会打架：系统搜索框、TabView、Sheet 用的是
-/// `systemBackground` / `label` / `separator`，而列表与卡片用自造色 ——
-/// 两套颜色系统并置，观感就是"不像 iOS"。
+/// # 一句话的设计方向
 ///
-/// 现在**全部映射到系统语义色**：浅色与深色由系统自动切换，无需维护两套值；
-/// 辅助功能（增强对比度、降低透明度）也由系统处理。
+/// **系统原生骨架 + 一条冷紫识别线。**
+/// 骨架（列表、分组、导航、材质、字体、无障碍）全部交给系统；
+/// 予念只留三样自己的东西：**一张带色度的画布**、**一个品牌 tint**、
+/// **聊天气泡与抽屉这两处系统没有的面**。其余一律系统语义色。
 ///
-/// ## 唯一保留的自定义
-/// `accent`（品牌紫罗兰）—— 只用于可点元素、选中态、主按钮。
-/// 这是 iOS 允许且常见的做法（App 有自己的 tint）。
+/// # v6 相对 v5 改了什么（为什么）
 ///
-/// ## 依据
-/// `ios/APPLE-HIG-DATA.md`（从 developer.apple.com 抓取的官方数据）。
+/// | 改动 | 原因 |
+/// |---|---|
+/// | 删掉 `Display` 里所有 `Font.system(size:)` 固定字号 | **T1**：固定字号破坏动态字体。显示级标题改用语义字号 + 字重 |
+/// | 删掉 `weight(.light)` 的一切用法（含页头大标题） | **T2**：HIG 明令禁止 Light/Thin/UltraLight。v5 给自己开的"显示级例外"与 `APPLE-DESIGN-CONSTRAINTS.md` 冲突，按该文档 §4「冲突时以本文档为准」取消 |
+/// | `accentSoft` / 图标底块从"运行时 opacity"改成**不透明动态色** | 反模式 6「用透明度伪造层级」；且 opacity 在增强对比度下不可控 |
+/// | 新增 `Size`（头像 / 图标块 / 热区）一组尺寸 token | v5 只有间距与圆角，头像尺寸在三个页面各写一个数（44 / 30 / 26 散落各处），是漂移的源头 |
+/// | 新增 `Motion` 的 Reduce Motion 感知入口 | v5 的动画常量由每个调用点自己 `reduceMotion ? nil : …` 判断，十几处各写一遍 |
+///
+/// # 依据
+/// `ios/APPLE-DESIGN-CONSTRAINTS.md`（验收标准）与 `ios/APPLE-HIG-DATA.md`（官方数值）。
 enum YNTheme {
 
-    // MARK: - 语义色
+    // MARK: - 颜色
 
     /// 系统语义色包装。
     ///
     /// 用 `Color(uiColor:)` 而不是硬编码 hex：系统会在浅/深色、
-    /// 增强对比度、降低透明度时自动给出正确的值。
+    /// 增强对比度、降低透明度时自动给出正确的值 —— 代码里不判断 `colorScheme`。
     struct Palette {
         let background: Color
         let backgroundElevated: Color
 
         let surface: Color
         let surfaceElevated: Color
+        /// 次要块（思考过程、内联提示）—— 用 `tertiarySystemFill`，
+        /// **不要**把 `surface` 降透明度当次要块（反模式 6）。
+        let fill: Color
         let separator: Color
 
         let textPrimary: Color
@@ -40,7 +47,10 @@ enum YNTheme {
 
         let accent: Color
         let onAccent: Color
+        /// 品牌色的**不透明**浅底（图标块、选中行底、命中高亮）。
         let accentSoft: Color
+        /// 品牌色的更浅一档（分组头里的强调、极轻的提示底）。
+        let accentFaint: Color
         /// 第二强调 —— 保留 API 以免大范围改动，但**等于 accent**。
         ///
         /// 旧版用蜜琥珀承担"情感与注意"，那是自造色板的一部分。
@@ -52,23 +62,16 @@ enum YNTheme {
         let warning: Color
         let danger: Color
 
-        /// 画布渐变的两端（第 282 轮）。
-        ///
-        /// 第 260 轮把画布改成了**纯** `systemGroupedBackground`，
-        /// 理由是"系统 App 没有画布"。但那一步走过头了：纯灰底 + 灰头像 +
-        /// 满屏分隔线，整屏没有一个"面"是亮的，观感是灰、闷、像未完成的工程。
-        /// Aru 的画布是柔和渐晕（`12-视觉参照.md` §3），我们用自己的冷紫调做同一种
-        /// **质感** —— 不照搬它的暖米色。
+        /// 画布渐变的两端。
         let canvasTop: Color
         let canvasBottom: Color
 
-        /// 用户气泡底色。
-        ///
-        /// 从品牌紫改成**深色中性**：满屏紫色气泡太吵，而"用户=深、助手=浅"
-        /// 是聊天软件一眼能读懂的对比。品牌紫退回它该在的地方 —— 可点元素。
+        /// 用户气泡底色（深色中性，不是品牌紫）。
         let userBubble: Color
+        /// 用户气泡上的文字。
+        let onUserBubble: Color
 
-        /// 画布光源 —— 保留 API，新设计里不再有。
+        /// 画布光源 —— 保留 API，v6 不再有。
         let canvasGlow: Color
         let canvasGlowWarm: Color
     }
@@ -91,13 +94,15 @@ enum YNTheme {
         let primary = Color(uiColor: .label)
         let secondary = Color(uiColor: .secondaryLabel)
         let tertiary = Color(uiColor: .tertiaryLabel)
-        let soft = accent.opacity(0.12)
+        let soft = accentSoftColor
+        let faint = accentFaintColor
 
         return Palette(
             background: groupedBG,
             backgroundElevated: secondaryGrouped,
             surface: secondaryGrouped,
             surfaceElevated: tertiaryGrouped,
+            fill: Color(uiColor: .tertiarySystemFill),
             separator: sep,
             textPrimary: primary,
             textSecondary: secondary,
@@ -105,6 +110,7 @@ enum YNTheme {
             accent: accent,
             onAccent: .white,
             accentSoft: soft,
+            accentFaint: faint,
             warm: accent,
             warmSoft: soft,
             success: Color(uiColor: .systemGreen),
@@ -113,10 +119,48 @@ enum YNTheme {
             canvasTop: canvasTopColor,
             canvasBottom: canvasBottomColor,
             userBubble: userBubbleColor,
+            onUserBubble: .white,
             canvasGlow: .clear,
             canvasGlowWarm: .clear
         )
     }
+
+    /// 按 colorScheme 取 palette。
+    ///
+    /// 参数保留（调用点很多），但**不再使用** —— 系统动态色自己会适配。
+    static func palette(_ scheme: ColorScheme) -> Palette { systemPalette }
+
+    // MARK: - 予念自己的三个颜色
+
+    /// 品牌色 —— 唯一自定义色，只用于**可点元素 / 选中态 / 主按钮**。
+    ///
+    /// iOS 允许 App 有自己的 tint。深色下提亮一档，否则同一饱和度在深底上发暗。
+    static let brandAccent = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.66, green: 0.55, blue: 0.98, alpha: 1)  // #A98CFA
+            : UIColor(red: 0.49, green: 0.36, blue: 0.90, alpha: 1)  // #7C5CE6
+    })
+
+    /// 品牌浅底 —— **不透明**动态色（不是 `brandAccent.opacity(0.12)`）。
+    ///
+    /// ## 为什么不用 opacity
+    /// `opacity` 是运行时混合：叠在什么底上就混出什么色，
+    /// 增强对比度（Increase Contrast）打开时系统不会替你调它。
+    /// 这里在 trait 闭包里按「品牌色 × 底色」预先算出一个**不透明**结果，
+    /// 并在 `UIAccessibility.isDarkerSystemColorsEnabled` 时加深一档 ——
+    /// 图标块、选中行底、命中高亮全走这一个 token。
+    static let accentSoftColor = Color(uiColor: UIColor { traits in
+        blend(brand: brandComponents(traits),
+              over: traits.userInterfaceStyle == .dark ? darkBase : lightBase,
+              ratio: boost(traits, traits.userInterfaceStyle == .dark ? 0.22 : 0.12))
+    })
+
+    /// 品牌更浅一档（分组头强调、极轻提示底）。
+    static let accentFaintColor = Color(uiColor: UIColor { traits in
+        blend(brand: brandComponents(traits),
+              over: traits.userInterfaceStyle == .dark ? darkBase : lightBase,
+              ratio: boost(traits, traits.userInterfaceStyle == .dark ? 0.12 : 0.06))
+    })
 
     /// 画布上端：比系统分组底**亮一档**的冷紫白。
     static let canvasTopColor = Color(uiColor: UIColor { traits in
@@ -139,19 +183,41 @@ enum YNTheme {
             : UIColor(red: 0.200, green: 0.180, blue: 0.245, alpha: 1)   // #332E3E
     })
 
-    /// 品牌色 —— 唯一自定义色。
-    ///
-    /// iOS 允许 App 有自己的 tint。深色下提亮一档，否则同一饱和度在深底上发暗。
-    static let brandAccent = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.66, green: 0.55, blue: 0.98, alpha: 1)  // #A98CFA
-            : UIColor(red: 0.49, green: 0.36, blue: 0.90, alpha: 1)  // #7C5CE6
-    })
+    // MARK: - 颜色合成（不透明）
 
-    /// 按 colorScheme 取 palette。
+    private static let lightBase = UIColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1)
+    private static let darkBase = UIColor(red: 0.11, green: 0.11, blue: 0.13, alpha: 1)
+
+    private static func brandComponents(_ traits: UITraitCollection) -> UIColor {
+        UIColor(red: traits.userInterfaceStyle == .dark ? 0.66 : 0.49,
+                green: traits.userInterfaceStyle == .dark ? 0.55 : 0.36,
+                blue: traits.userInterfaceStyle == .dark ? 0.98 : 0.90,
+                alpha: 1)
+    }
+
+    /// `accentSoft` / `accentFaint` 的合成。
     ///
-    /// 参数保留（调用点很多），但**不再使用** —— 系统动态色自己会适配。
-    static func palette(_ scheme: ColorScheme) -> Palette { systemPalette }
+    /// 增强对比度（Increase Contrast）打开时多混一档，保证浅底上仍能分辨。
+    /// 判据取 trait 集合里的 `accessibilityContrast`（iOS 13+ 的官方入口），
+    /// 不读 `UIAccessibility` 的全局开关 —— 后者在动态色闭包里不可靠。
+    private static func boost(_ traits: UITraitCollection, _ ratio: CGFloat) -> CGFloat {
+        traits.accessibilityContrast == .high ? min(ratio * 1.6, 0.4) : ratio
+    }
+
+    /// 把品牌色按 `ratio` 混到 `base` 上，返回**不透明**结果。
+    private static func blend(brand: UIColor,
+                              over base: UIColor,
+                              ratio: CGFloat) -> UIColor {
+        var br: CGFloat = 0, bg: CGFloat = 0, bb: CGFloat = 0, ba: CGFloat = 0
+        var sr: CGFloat = 0, sg: CGFloat = 0, sb: CGFloat = 0, sa: CGFloat = 0
+        brand.getRed(&br, green: &bg, blue: &bb, alpha: &ba)
+        base.getRed(&sr, green: &sg, blue: &sb, alpha: &sa)
+        let k = ratio
+        return UIColor(red: sr + (br - sr) * k,
+                       green: sg + (bg - sg) * k,
+                       blue: sb + (bb - sb) * k,
+                       alpha: 1)
+    }
 
     // MARK: - 间距（4pt 基网）
 
@@ -164,6 +230,41 @@ enum YNTheme {
         static let xl: CGFloat = 20
         static let xxl: CGFloat = 28
         static let section: CGFloat = 40
+        /// 发丝线
+        static let hairline: CGFloat = 0.5
+    }
+
+    // MARK: - 尺寸（v6 新增）
+
+    /// **DESIGN.md §7.1 硬约定 1「头像只有一个尺寸族」**的落地处。
+    /// 任何页面要用头像/图标块/热区，都从这里取，不要写字面量 ——
+    /// 三个页面各写一个数就是"同一个人三张不同大小的脸"的成因。
+    enum Size {
+        /// 列表行头像（会话 / 通讯录 / 群成员）
+        static let avatarRow: CGFloat = 44
+        /// 抽屉里的头像
+        static let avatarDrawer: CGFloat = 30
+        /// 聊天页说话人头像
+        static let avatarSpeaker: CGFloat = 26
+        /// 个人卡头像（设置页顶部）
+        static let avatarProfile: CGFloat = 60
+        /// 新会话开场的大头像
+        static let avatarHero: CGFloat = 72
+
+        /// 列表行里的图标块
+        static let iconTile: CGFloat = 34
+        /// 抽屉里的图标块（比列表小一档，因为抽屉面板窄）
+        static let iconTileCompact: CGFloat = 30
+
+        /// 最小命中区（HIG C4）
+        static let hitTarget: CGFloat = 44
+        /// 裸图标按钮的命中区
+        static let hitTargetCompact: CGFloat = 36
+
+        /// 未读圆点
+        static let unreadDot: CGFloat = 8
+        /// 列表行分隔线的起笔位置 = 左边距 + 头像 + 行内间距
+        static var rowSeparatorLeading: CGFloat { Space.lg + avatarRow + Space.md }
     }
 
     // MARK: - 圆角
@@ -178,6 +279,11 @@ enum YNTheme {
         static func inner(container: CGFloat = container, inset: CGFloat) -> CGFloat {
             max(container - inset, 6)
         }
+
+        /// 图标块 / 小方块
+        static let tile: CGFloat = 8
+        /// 行内标签（不是胶囊 —— 胶囊留给真正的按钮）
+        static let tag: CGFloat = 4
 
         /// 气泡主体圆角
         static let bubble: CGFloat = 18
@@ -197,10 +303,13 @@ enum YNTheme {
 
     // MARK: - 字体
     //
-    // 全部用语义字号（HIG：iOS 正文 17pt，最小 11pt；禁止 Light/Thin）。
+    // **全部语义字号**（HIG：iOS 正文 17pt，最小 11pt）。
+    // 禁止 `Font.system(size:)` 排任何正文或标题（**T1**），
+    // 禁止 Light / Thin / UltraLight（**T2**）—— v6 已把这条从"有例外"改回"无例外"。
 
     enum TextStyle {
-        static let largeTitle = Font.largeTitle.weight(.bold)
+        /// 页头大标题（HIG Large Title = 34pt Regular）
+        static let pageTitle = Font.largeTitle
         static let title = Font.title2.weight(.semibold)
         static let headline = Font.headline
         static let body = Font.body
@@ -208,6 +317,7 @@ enum YNTheme {
         static let subheadline = Font.subheadline
         static let footnote = Font.footnote
         static let caption = Font.caption
+        static let caption2 = Font.caption2
         /// Tab 标签 —— 系统语义字号，不写死
         static let tabLabel = Font.caption2.weight(.medium)
         /// 等宽数字（时间、计数）—— 避免数字跳动
@@ -222,39 +332,32 @@ enum YNTheme {
     }
 }
 
-// MARK: - 显示级字号
-
-extension YNTheme {
-    enum Display {
-        /// HIG Large Title = 34pt
-        static let hero = Font.system(size: 34, weight: .bold)
-        static let heroSmall = Font.system(size: 28, weight: .bold)
-        static let section = Font.system(size: 20, weight: .semibold)
-        /// 大字号必须**收紧**字距，否则中文会散开
-        static let heroTracking: CGFloat = -0.6
-        static let sectionTracking: CGFloat = -0.2
-    }
-}
-
 // MARK: - 阴影
 
 /// ⚠️ 遵守反模式：**描边与投影不同时出现**。
 ///
 /// 系统 App 几乎不用自定义投影 —— 分层靠 `systemGroupedBackground`
 /// 与 `secondarySystemGroupedBackground` 的色差。这里保留极轻的一档，
-/// 只给"浮在内容之上"的元素（如输入栏）。
+/// 只给"浮在内容之上"的元素（抽屉面板、输入栏）。
 extension YNTheme {
     enum Elevation {
         struct Spec {
             let color: Color
             let radius: CGFloat
             let y: CGFloat
+            var x: CGFloat = 0
         }
 
         /// 内容面：系统列表本身不投影，这里给 0 效果（保留 API）
         static let card = Spec(color: .clear, radius: 0, y: 0)
         /// 悬浮块：极轻
         static let raised = Spec(color: .black.opacity(0.08), radius: 8, y: 2)
+        /// 抽屉面板：向右投影（抽屉从左推进来，光从右上来）
+        static let drawer = Spec(color: .black.opacity(0.18), radius: 22, y: 0, x: 10)
+        /// 助手气泡：极淡的中性投影。
+        ///
+        /// 画布是带色度的浅紫，白气泡与它几乎同亮度，没有投影就看不出边界。
+        static let bubble = Spec(color: .black.opacity(0.05), radius: 6, y: 1)
         static func glow(_ color: Color, radius: CGFloat = 12) -> Spec {
             Spec(color: .clear, radius: 0, y: 0)
         }
@@ -269,6 +372,13 @@ extension YNTheme {
         static let spring = Animation.spring(response: 0.35, dampingFraction: 0.85)
         static let quick = Animation.easeOut(duration: 0.25)
 
+        /// **A2**：`Reduce Motion` 为真时返回 `nil` —— 调用点写
+        /// `withAnimation(YNTheme.Motion.enter(reduceMotion)) { … }`，
+        /// `nil` 即"直接终态"，不需要每处再写一遍三元表达式。
+        static func enter(_ reduceMotion: Bool) -> Animation? {
+            reduceMotion ? nil : quick
+        }
+
         /// 列表逐个入场的延迟。
         ///
         /// ⚠️ 只给**首屏第一组**用；上限写死 0.24s。
@@ -281,7 +391,7 @@ extension YNTheme {
 extension View {
     /// 套一层高度（与描边互斥）。
     func ynElevation(_ spec: YNTheme.Elevation.Spec) -> some View {
-        shadow(color: spec.color, radius: spec.radius, y: spec.y)
+        shadow(color: spec.color, radius: spec.radius, x: spec.x, y: spec.y)
     }
 }
 

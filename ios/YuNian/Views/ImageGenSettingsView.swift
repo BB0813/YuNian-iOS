@@ -88,10 +88,7 @@ struct ImageGenSettingsView: View {
         NavigationStack {
             Form {
             // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeader(kicker: "能力", title: "生图设置")
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+            YNPageHeaderRow(kicker: "能力", title: "生图设置")
 
                 channelSection(c)
                 modelSection(c)
@@ -99,11 +96,7 @@ struct ImageGenSettingsView: View {
                 enableSection(c)
                 statusSection(c)
             }
-            .scrollContentBackground(.hidden)
-            .background(c.background)
-            .navigationTitle("")
-            .ynNavAnchor("生图设置")
-            .navigationBarTitleDisplayMode(.inline)
+            .ynPage(anchor: "生图设置")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { save() }
@@ -130,51 +123,22 @@ struct ImageGenSettingsView: View {
         Section {
             // 「跟随聊天」是默认：多数用户的聊天渠道也能生图（OpenAI 兼容）。
             // 把它放在第一项，用户不动就是最省事的配置。
-            Button {
+            YNOptionRow(title: "跟随聊天渠道",
+                        subtitle: "用当前启用的聊天渠道画",
+                        isSelected: boundConfigId == nil) {
                 boundConfigId = nil
-            } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("跟随聊天渠道")
-                            .foregroundStyle(c.textPrimary)
-                        Text("用当前启用的聊天渠道画")
-                            .font(.caption)
-                            .foregroundStyle(c.textTertiary)
-                    }
-                    Spacer()
-                    if boundConfigId == nil {
-                        Image(systemName: "checkmark")
-                            .foregroundStyle(c.accent)
-                    }
-                }
             }
-            .buttonStyle(.plain)
 
             ForEach(channels) { channel in
-                Button {
+                YNOptionRow(title: channel.name,
+                            subtitle: "\(channel.provider) · \(channel.model)",
+                            isSelected: boundConfigId == channel.id) {
                     // 只有**换了渠道**才清模型名；重复点当前渠道不该清掉。
                     if boundConfigId != channel.id, modelName.isEmpty == false {
                         modelName = ""
                     }
                     boundConfigId = channel.id
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(channel.name)
-                                .foregroundStyle(c.textPrimary)
-                            Text("\(channel.provider) · \(channel.model)")
-                                .font(.caption)
-                                .foregroundStyle(c.textTertiary)
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                        if boundConfigId == channel.id {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(c.accent)
-                        }
-                    }
                 }
-                .buttonStyle(.plain)
             }
         } header: {
             Text("用哪家画")

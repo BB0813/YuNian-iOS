@@ -47,11 +47,8 @@ struct NotificationSettingsView: View {
             dailySection(c).disabled(!didLoad)
             limitSection(c)
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
+        .ynListCanvas()
         .navigationTitle("通知与提醒")
-        .navigationBarTitleDisplayMode(.inline)
         .task {
             loadSettings()
             status = await AppNotifications.authorizationStatus()

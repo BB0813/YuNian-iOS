@@ -120,6 +120,10 @@ final class ProactiveAutomationTests: XCTestCase {
         let label = ProactiveAutomation.makeupLabel(scheduledAt: scheduled, now: now, calendar: calendar)
         XCTAssertFalse(label.contains("今天"))
         XCTAssertTrue(label.contains("打开时补上"))
+        // 跨天不能写两遍时刻：旧实现 dateStyle=.medium + timeStyle=.short 取日期时
+        // 顺带带了 09:00，下面又拼一次 → 「09:00 09:00」。
+        let occurrences = label.components(separatedBy: "9:00").count - 1
+        XCTAssertEqual(occurrences, 1, "时刻只能出现一次，实际：\(label)")
     }
 
     /// 设备时区与传入日历不一致时，**以传入日历为准**。

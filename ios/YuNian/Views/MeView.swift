@@ -70,10 +70,7 @@ struct MeView: View {
                 // 只有这里是渠道状态 —— 读起来像"这个 App 叫已连接"。
                 // 渠道状态本来就有地方说：没配好时个人卡里有感叹号提示，
                 // 配好了「模型渠道」行的右侧就写着服务商名。
-                YNPageHeader(kicker: "予念", title: "我")
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+                YNPageHeaderRow(kicker: "予念", title: "我")
 
                 profileCard
                 aiSection
@@ -153,7 +150,7 @@ struct MeView: View {
             HStack(spacing: 16) {
                 YNAvatarHalo(avatarURL: nil,
                              name: ownerName.isEmpty ? "我" : ownerName,
-                             size: 60)
+                             size: YNTheme.Size.avatarProfile)
 
                 VStack(alignment: .leading, spacing: 3) {
                     // 内联编辑而不是跳页：只有一个字段，开一屏是多余的。
@@ -198,47 +195,17 @@ struct MeView: View {
         }
     }
 
-    /// 版本号：`1.0.0 (1)`。与 Release 标签前缀一致（第 217 轮起两者对齐）。
-    private static var versionText: String {
-        let info = Bundle.main.infoDictionary
-        let short = info?["CFBundleShortVersionString"] as? String ?? "—"
-        let build = info?["CFBundleVersion"] as? String ?? "—"
-        return "\(short) (\(build))"
-    }
-
     // MARK: - 个人卡
+
+    // ⚠️ v6 删掉了 `versionText` —— 与文件末尾的 `appVersion` 是同一段代码的两份，
+    // 而「关于」组用的是后者。留两份的代价是改版本号格式时要记得改两处。
 
     /// 个人信息卡：大头像（首字）+ 内联改称呼。
     ///
-    /// 旧版这一处只是一行带图标的 `TextField` —— 一整页里没有任何"人的痕迹"。
-    /// 头像用**暖色光晕**：这是这个 App 唯一属于"你"的形象位。
-    private func profileCard(_ c: YNTheme.Palette) -> some View {
-        Section {
-            HStack(spacing: YNTheme.Space.md) {
-                YNAvatarHalo(avatarURL: nil,
-                             name: ownerName.isEmpty ? "我" : ownerName,
-                             size: 64)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    // 内联编辑而不是跳页：只有一个字段，开一屏是多余的。
-                    TextField("你的称呼", text: $ownerName)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(c.textPrimary)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .onSubmit { saveOwnerName() }
-                        .accessibilityLabel("你的称呼")
-
-                    Text(ownerName.isEmpty ? "角色会用它称呼你（留空则不下发）" : "点一下可以改")
-                        .font(.caption)
-                        .foregroundStyle(c.textTertiary)
-                }
-            }
-            .padding(.vertical, YNTheme.Space.sm)
-            .listRowBackground(Color.clear)
-        }
-    }
-
+    /// ⚠️ v6 删掉了这里原来的**第二个** `profileCard(_ c:)` ——
+    /// 它与上面的 `profileCard` 是同一张卡的两份实现（头像 64 vs 60、
+    /// 副标题 `.caption` vs `.subheadline`、文案也不一样），而它从未被调用。
+    /// 两份实现并存正是"各页各写一份的分叉样式"的最小样本。
     private func saveOwnerName() {
         let name = ownerName.trimmingCharacters(in: .whitespacesAndNewlines)
         // ⚠️ 没成功读过已存值就不写：读取失败时输入框是空的，
@@ -726,31 +693,12 @@ struct MeView: View {
         }
     }
 
-    /// 诊断摘要（已移入 `DiagnosticsView`，此处保留供「我」页快速一瞥）。
-    private var diagnosticSummarySection: some View {
-        let c = YNTheme.palette(scheme)
-        return Section("诊断") {
-            // 只读汇总。完整诊断页（含契约自检）是后续项 ——
-            // 这里先把"当前能不能用"如实摆出来，避免用户靠猜。
-            LabeledContent("数据库", value: environment.resolvedFTSVersion)
-            LabeledContent("内容过滤", value: environment.contentFilterReady ? "已就绪" : "未就绪")
-            LabeledContent("安全种子", value: environment.securitySeedSummary)
-            LabeledContent("渠道数量", value: "\(channelCount) 条")
-            // 表情状态放在这里：目前还没有导入页，所以只如实汇报"有没有"，
-            // 不做一个点不动的入口。
-            LabeledContent("表情标签", value: environment.stickerTagsSummary)
-
-            if let error = environment.startupError {
-                // T6：不只靠颜色 —— 图标 + 文字共同传达
-                Label {
-                    Text(error).font(.caption)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(c.danger)
-                }
-            }
-        }
-    }
+    /// 诊断摘要（v6 删除）。
+    ///
+    /// 它的注释写着"已移入 `DiagnosticsView`，此处保留供「我」页快速一瞥"，
+    /// 但 `body` 里从来没用过它 —— 一段 25 行、从未渲染的 UI 是纯负担：
+    /// 它引用 `environment.securitySeedSummary` 等字段，让人以为「我」页有这份汇总。
+    /// 真要看汇总，入口就在上面的「诊断」行。
 
     private var channelCount: Int {
         ((try? environment.apiConfigs?.allConfigs()) ?? []).count

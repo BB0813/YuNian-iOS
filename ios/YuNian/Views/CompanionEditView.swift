@@ -140,9 +140,7 @@ struct CompanionEditView: View {
                 """)
             }
 
-            if let notice {
-                Section { Text(notice).font(.caption).foregroundStyle(c.textSecondary) }
-            }
+            YNNoticeSection(text: notice)
 
             // 导出只在"已存在的角色"上出现：新建还没落库，导出的是一份没保存的草稿，
             // 那种"点了会得到什么"说不清楚，不如不给。
@@ -150,12 +148,8 @@ struct CompanionEditView: View {
                 exportSection(c)
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
+        .ynListCanvas()
         .navigationTitle(isNew ? "新建角色" : "编辑角色")
-        .navigationBarTitleDisplayMode(.inline)
-        .tint(c.accent)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("保存") { save() }

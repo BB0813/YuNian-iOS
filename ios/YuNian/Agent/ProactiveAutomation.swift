@@ -147,7 +147,9 @@ enum ProactiveAutomation {
         formatter.calendar = calendar
         formatter.timeZone = calendar.timeZone
         formatter.dateStyle = .medium
-        formatter.timeStyle = .short
+        // ⚠️ 先取"日期"时把 timeStyle 关掉：medium+short 会得到
+        // 「2026年12月12日 09:00」，下面再拼一次时间就变成「09:00 09:00」。
+        formatter.timeStyle = .none
         let sameDay = calendar.isDate(scheduledAt, inSameDayAs: now)
         let day = sameDay ? "今天" : formatter.string(from: scheduledAt)
         formatter.dateStyle = .none

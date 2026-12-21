@@ -69,11 +69,8 @@ struct ImageRequestSheet: View {
                          + "重启 App 也还在。")
                 }
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(YNCanvas())
+            .ynListCanvas()
             .navigationTitle("画一张")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }

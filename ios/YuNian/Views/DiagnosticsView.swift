@@ -23,10 +23,7 @@ struct DiagnosticsView: View {
 
         List {
             // 第 270 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeader(kicker: "自查", title: "诊断")
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+            YNPageHeaderRow(kicker: "自查", title: "诊断")
 
             buildSection
             runtimeSection
@@ -37,13 +34,7 @@ struct DiagnosticsView: View {
             modelContextSection
             if environment.startupError != nil { startupSection }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
-        .navigationTitle("")
-        .ynNavAnchor("诊断")
-        .navigationBarTitleDisplayMode(.inline)
-        .tint(c.accent)
+        .ynPage(anchor: "诊断")
         // 组装一次用户上下文预览（含一次记忆召回，故放在 task 里而不是 body 里）
         .task { loadModelContextPreview() }
     }

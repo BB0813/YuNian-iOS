@@ -80,11 +80,8 @@ struct ChannelConfigView: View {
             balanceSection
             statusSection
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
+        .ynListCanvas()
         .navigationTitle(isEditing ? "编辑渠道" : "添加渠道")
-        .navigationBarTitleDisplayMode(.inline)
         .task { loadOnce() }
         .onChange(of: provider) { _, newValue in
             // 只在新增时跟随预设，避免编辑已有条目时被悄悄改掉参数

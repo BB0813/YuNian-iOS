@@ -22,31 +22,15 @@ struct ReplyLanguageView: View {
         let c = YNTheme.palette(scheme)
         return List {
             // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeader(kicker: "对话风格", title: "回复语言")
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+            YNPageHeaderRow(kicker: "对话风格", title: "回复语言")
 
             Section {
                 ForEach(ReplyLanguage.allCases) { option in
-                    Button {
+                    // v6：单选行收进 `YNOptionRow`（此前七八个页面各写一份）
+                    YNOptionRow(title: option.title,
+                                subtitle: subtitle(option),
+                                isSelected: selection == option) {
                         select(option)
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(option.title)
-                                    .foregroundStyle(c.textPrimary)
-                                Text(subtitle(option))
-                                    .font(.caption)
-                                    .foregroundStyle(c.textTertiary)
-                            }
-                            Spacer()
-                            if selection == option {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(c.accent)
-                            }
-                        }
-                        .contentShape(Rectangle())
                     }
                 }
             } header: {
@@ -71,17 +55,9 @@ struct ReplyLanguageView: View {
                 """)
             }
 
-            if let notice {
-                Section { Text(notice).font(.caption).foregroundStyle(c.textSecondary) }
-            }
+            YNNoticeSection(text: notice)
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
-        .navigationTitle("")
-        .ynNavAnchor("回复语言")
-        .navigationBarTitleDisplayMode(.inline)
-        .tint(c.accent)
+        .ynPage(anchor: "回复语言")
         .onAppear(perform: load)
     }
 

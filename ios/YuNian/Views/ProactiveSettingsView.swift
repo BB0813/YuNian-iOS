@@ -29,12 +29,10 @@ struct ProactiveSettingsView: View {
     var body: some View {
         let c = YNTheme.palette(scheme)
         List {
-            YNPageHeader(kicker: "我",
-                         title: "角色主动留言",
-                         subtitle: "到点没打开 App，就在你下次打开时补上，并标注原本想说的时间。")
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+            YNPageHeaderRow(
+                kicker: "我",
+                title: "角色主动留言",
+                subtitle: "到点没打开 App，就在你下次打开时补上，并标注原本想说的时间。")
 
             if let loadError {
                 Section { Text(loadError).font(.caption).foregroundStyle(c.warning) }
@@ -71,11 +69,7 @@ struct ProactiveSettingsView: View {
                 """)
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
-        .navigationBarTitleDisplayMode(.inline)
-        .ynNavAnchor("角色主动留言")
+        .ynPage(anchor: "角色主动留言")
         .task { load() }
     }
 
@@ -132,12 +126,10 @@ struct ProactiveRuleEditorView: View {
     var body: some View {
         let c = YNTheme.palette(scheme)
         List {
-            YNPageHeader(kicker: companion.name,
-                         title: "主动留言",
-                         subtitle: "到点没打开 App，就在你下次打开时补上这一句。")
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+            YNPageHeaderRow(
+                kicker: companion.name,
+                title: "主动留言",
+                subtitle: "到点没打开 App，就在你下次打开时补上这一句。")
 
             Section {
                 Toggle("让「\(companion.name)」主动留言", isOn: $rule.enabled)

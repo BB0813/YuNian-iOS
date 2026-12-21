@@ -119,22 +119,11 @@ struct ConversationsView: View {
                     }
                 } else {
                     List {
-                        // 第 282 轮：页头改回自绘 `YNPageHeader`（副标题 + 细体大标题）。
-                        //
-                        // 第 222 轮那次裁字的根因是 `Spacer + fixedSize` 让整行超宽，
-                        // 而现在的 `YNPageHeader` 只作为内容区第一行、宽度由父容器决定，
-                        // 在十几个二级页上都没再出过问题。系统大标题做不到的是
-                        // **细体**与**副标题** —— Aru 的页头两样都要。
-                        // 副标题写"有几个会话、几条未读"：
-                        // 这个信息原来放在右上角的胶囊里，和「新建」「搜索」两个
-                        // 按钮挤在同一颗胶囊中，一个孤零零的数字「3」——
-                        // 用户读不出来是"3 个会话"还是"3 条未读"。
-                        YNPageHeader(kicker: "予念",
-                                     title: "对话",
-                                     subtitle: rowsSubtitle)
-                            .listRowSeparator(.hidden)
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+                        // 页头（副标题 + 大标题）。v6：行修饰符收进 `YNPageHeaderRow`，
+                        // 页面不再各写一遍那三个 listRow*。
+                        YNPageHeaderRow(kicker: "予念",
+                                        title: "对话",
+                                        subtitle: rowsSubtitle)
 
                         Section {
                             ForEach(Array(ordered.enumerated()), id: \.element.id) { index, row in
@@ -195,18 +184,12 @@ struct ConversationsView: View {
                                     }
                                 }
                                 .listRowBackground(Color.clear)
-                                // 第 284 轮：分隔线回来，但**从文字列起笔**（不对齐头像）。
-                                // 第 282 轮去掉分隔线是为了让行"透气"，可同一屏里
-                                // 「通讯录」和「群聊」都带分隔线，只有这一页光秃秃 ——
-                                // 三个一级页读起来像三个 App。统一交给系统，
-                                // 靠 `listRowSeparatorLeading` 把线推到头像右侧。
-                                .alignmentGuide(.listRowSeparatorLeading) { _ in
-                                    YNTheme.Space.lg + 40 + YNTheme.Space.md
-                                }
-                                .listRowInsets(EdgeInsets(top: YNTheme.Space.sm,
-                                                          leading: YNTheme.Space.lg,
-                                                          bottom: YNTheme.Space.sm,
-                                                          trailing: YNTheme.Space.lg))
+                                // v6：分隔线从文字列起笔、内边距统一 —— 两个数值都由
+                                // `ynRowSeparator()` / `ynRowInsets()` 提供。
+                                // 之前这一页写的是 `16 + 40 + 12`（头像 40），
+                                // 通讯录写的是 `16 + 44 + 12`，两条线在并排时差 4pt。
+                                .ynRowSeparator()
+                                .ynRowInsets()
 
                             }
                         }
@@ -389,26 +372,10 @@ struct ConversationsView: View {
             }
             .task { reload() }
             .onAppear { reload() }
-            // 操作结果（清空/已读）用一条会自己消失的横幅 ——
+            // 操作结果（清空/已读）用一条会自己消失的提示条 ——
             // 不弹窗打断，也不静默（"点了没反应"与"点了但没生效"看起来是一样的）。
-            .overlay(alignment: .bottom) {
-                if let notice {
-                    Text(notice)
-                        .font(.footnote)
-                        .foregroundStyle(c.textPrimary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(.regularMaterial,
-                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .padding(.bottom, 24)
-                        .transition(.opacity)
-                        .id(notice)
-                        .task {
-                            try? await Task.sleep(nanoseconds: 3_000_000_000)
-                            self.notice = nil
-                        }
-                }
-            }
+            // v6：形状与聊天页、群聊页统一（`YNToast`），自动清空也由修饰符负责。
+            .ynToast($notice)
         }
         .tint(c.accent)
     }
@@ -601,85 +568,26 @@ private struct ConversationRow: View {
     let isPinned: Bool
     let isMuted: Bool
 
-    @Environment(\.colorScheme) private var scheme
-
     /// 这一行要不要画未读标记。免打扰**不改数据只改显示**：
     /// 未读本身还在（角标、"已读"滑动都不受影响），只是这一行不提示。
     private var showsUnread: Bool { row.hasUnread && !isMuted }
 
     var body: some View {
-        let c = YNTheme.palette(scheme)
-        // 信息层级：**上排「头像 + 标题 + 日期」、下排「预览 + 未读点」**。
-        //
-        // ⚠️ 第 284 轮：**头像回来了**。
-        //
-        // 第 282 轮把头像去掉，理由是"Aru 的会话行里没有头像、名字本身就是身份"。
-        // 但真机一看，同一屏里「通讯录」有小鱼的脸、「会话列表」没有 ——
-        // 同一个人在两组列表里长得不一样，而会话列表恰是最需要"一眼认人"的地方。
-        // 头像不是层级，是识别锚点：留着它，两行文字才读得顺。
-        HStack(spacing: YNTheme.Space.md) {
-            YNAvatarHalo(avatarURL: row.avatarUrl, name: row.name, size: 40)
-
-            VStack(alignment: .leading, spacing: 3) {
-                // ── 上排：标题 ······ 置顶/免打扰标记 ······ 日期 ──
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(row.name)
-                        .font(.body)
-                        .fontWeight(showsUnread ? .semibold : .regular)
-                        .foregroundStyle(c.textPrimary)
-                        .lineLimit(1)
-
-                    if isPinned {
-                        Image(systemName: "pin.fill")
-                            .font(.caption2)
-                            .foregroundStyle(c.textTertiary)
-                            .accessibilityHidden(true)
-                    }
-                    if isMuted {
-                        Image(systemName: "bell.slash")
-                            .font(.caption2)
-                            .foregroundStyle(c.textTertiary)
-                            .accessibilityHidden(true)
-                    }
-
-                    Spacer(minLength: 8)
-
-                    if let timestamp = row.lastMessageAt {
-                        Text(Self.timeString(timestamp))
-                            .font(.caption)
-                            .foregroundStyle(c.textTertiary)
-                            .monospacedDigit()
-                            // 时间不能被标题挤没：让标题先截断
-                            .layoutPriority(1)
-                    }
-                }
-
-                // ── 下排：预览 ······ 未读点 ──
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(row.lastMessageFromUser ? "我：\(row.preview)" : row.preview)
-                        .font(.subheadline)
-                        .foregroundStyle(c.textSecondary)
-                        .lineLimit(1)
-
-                    Spacer(minLength: 8)
-
-                    if showsUnread {
-                        // 信息 App 的未读标记：实心圆点，不是数字角标
-                        //（数字留给 App 图标角标那种真正的计数场景）。
-                        Circle()
-                            .fill(c.accent)
-                            .frame(width: 8, height: 8)
-                            // 与预览文字的光学基线对齐：圆点没有基线，
-                            // `.firstTextBaseline` 会把它推到行顶。
-                            .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + 4 }
-                            .accessibilityHidden(true)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.vertical, 2)
-        .contentShape(Rectangle())
+        // v6：行语言收进 `YNRow`（头像 44 + 标题 + 预览 + 右上时间 + 右下未读点）。
+        // 之前这一行是会话列表单独写的一份 HStack/VStack，
+        // 与通讯录、群列表并排时三张脸 —— `DESIGN.md` §7.1 硬约定 3 就是为它立的。
+        YNRow(
+            leading: .avatar(url: row.avatarUrl, name: row.name, size: YNTheme.Size.avatarRow),
+            title: row.name,
+            subtitle: row.lastMessageFromUser ? "我：\(row.preview)" : row.preview,
+            // 未读 = 名字 semibold + 圆点，**两者同时出现**（T6：不只靠颜色）
+            titleWeight: showsUnread ? .semibold : .regular,
+            titleSymbols: [isPinned ? "pin.fill" : nil, isMuted ? "bell.slash" : nil]
+                .compactMap { $0 },
+            subtitleLineLimit: 1,
+            topTrailing: row.lastMessageAt.map { ListTimeFormat.string(milliseconds: $0) },
+            trailing: showsUnread ? .unread : .none
+        )
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Self.accessibilityLabel(row, isPinned: isPinned, isMuted: isMuted))
     }
@@ -694,12 +602,6 @@ private struct ConversationRow: View {
         parts.append(row.lastMessageFromUser ? "我：\(row.preview)" : row.preview)
         if row.messageCount > 0 { parts.append("共 \(row.messageCount) 条") }
         return parts.joined(separator: "，")
-    }
-
-    private static func timeString(_ milliseconds: Int64) -> String {
-        // 第 281 轮抽到 `ListTimeFormat`：群列表行改成同一套两层层级后
-        // 两边共用一份，避免同屏两种时间写法。
-        ListTimeFormat.string(milliseconds: milliseconds)
     }
 }
 
@@ -848,62 +750,38 @@ struct ContactsView: View {
                     }
                 } else {
                     List {
-                        // 第 282 轮：与会话列表同一套页头（副标题 + 细体大标题）。
-                        YNPageHeader(kicker: "予念",
-                                     title: "通讯录",
-                                     subtitle: "\(companions.count) 位角色")
-                            .listRowSeparator(.hidden)
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+                        // 与会话列表同一套页头（`YNPageHeaderRow`）。
+                        YNPageHeaderRow(kicker: "予念",
+                                        title: "通讯录",
+                                        subtitle: "\(companions.count) 位角色")
 
                         Section {
                             ForEach(companions) { companion in
                                 NavigationLink {
                                     ChatView(companionId: companion.id)
                                 } label: {
-                                    HStack(spacing: YNTheme.Space.md) {
-                                        // 头像（第 222 轮第二次修正：**列表行里不再用自绘光晕**）。
-                                        // 自绘光晕是 1.62× 的溢出绘制，是"内容被裁"的重点嫌疑；
-                                        // 光晕保留在角色页/个人卡这种独立卡片上（那里有空间、也不会挤压别的内容）。
-                                        // 第 284 轮：三张列表的头像统一 44pt
-                                        // （原来是 52 / 48 / 40 各一档 —— 同一个人
-                                        // 在三个页面里长得不一样大，是纯粹的漂移）。
-                                        CompanionAvatar(avatarURL: companion.avatarUrl,
-                                                        name: companion.name, size: 44)
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(companion.name)
-                                                .font(.body.weight(.medium))
-                                                .foregroundStyle(c.textPrimary)
-                                                .lineLimit(1)
-                                            // ⚠️ 第 222 轮（真机截图驱动）：副标题从**原样铺人设**
-                                            // 改成摘要。人设常写成整段提示词（截图里是
-                                            // "你是小鱼，一个温柔体贴、有点粘人的AI女友。你喜欢分…"）
-                                            // —— 列表里像一堵墙，还把名字挤没了。
-                                            // 摘要只取**用户真正填过的字段**，且与角色页同用一个函数。
-                                            // 第 284 轮：摘要自带一个"…"（40 字上限），
-                                            // 行宽不够时 SwiftUI 再补一个 —— 屏幕上就是
-                                            // "…体贴…"。行内先把这个尾巴去掉，
-                                            // 让省略号只由排版决定出现在哪。
-                                            Text(Self.trimmedSummary(companion))
-                                                .font(.subheadline)
-                                                .foregroundStyle(c.textSecondary)
-                                                .lineLimit(1)
-                                        }
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                                        // 第 273 轮：右侧「N 条」—— 借 Aru 协作者行的
-                                        // 「N 个对话」。有内容的角色与空壳一眼能分开；
+                                    // v6：与会话行、群成员行同一个 `YNRow`。
+                                    //
+                                    // 之前这里是一份独立写的 HStack：
+                                    // 头像 44、标题 `.body.weight(.medium)`、摘要 `.subheadline`、
+                                    // 右侧「N 条」`.caption2`。
+                                    // 摘要只取**用户真正填过的字段**（人设常写成整段提示词，
+                                    // 列表里像一堵墙），并去掉自带的省略号 ——
+                                    // 行宽不够时 SwiftUI 会再补一个，屏幕上就是"…体贴…"。
+                                    YNRow(
+                                        leading: .avatar(url: companion.avatarUrl,
+                                                         name: companion.name,
+                                                         size: YNTheme.Size.avatarRow),
+                                        title: companion.name,
+                                        subtitle: Self.trimmedSummary(companion),
+                                        titleWeight: .medium,
+                                        subtitleLineLimit: 1,
+                                        // 右侧「N 条」：有内容的角色与空壳一眼能分开；
                                         // 没聊过的不显示（写「0 条」是噪音）。
-                                        if let count = messageCounts[companion.id], count > 0 {
-                                            Text("\(count) 条")
-                                                .font(.caption2)
-                                                .foregroundStyle(c.textTertiary)
-                                                .monospacedDigit()
-                                                .layoutPriority(1)
-                                        }
-                                    }
-                                    .padding(.vertical, 4)
-                                    .contentShape(Rectangle())
+                                        trailing: (messageCounts[companion.id] ?? 0) > 0
+                                            ? .text("\(messageCounts[companion.id] ?? 0) 条")
+                                            : .none
+                                    )
                                 }
                         // 第 212 轮：编辑与删除。第 219 轮加「详情」（角色页）——
                         // 点行仍然是**去聊天**（主操作不变），改人设/看状态走左滑。
@@ -936,13 +814,8 @@ struct ContactsView: View {
                             }
                         }
                         .listRowBackground(Color.clear)
-                                .alignmentGuide(.listRowSeparatorLeading) { _ in
-                                    YNTheme.Space.lg + 44 + YNTheme.Space.md
-                                }
-                                .listRowInsets(EdgeInsets(top: YNTheme.Space.sm,
-                                                          leading: YNTheme.Space.lg,
-                                                          bottom: YNTheme.Space.sm,
-                                                          trailing: YNTheme.Space.lg))
+                                .ynRowSeparator()
+                                .ynRowInsets()
 
                             }
                         }

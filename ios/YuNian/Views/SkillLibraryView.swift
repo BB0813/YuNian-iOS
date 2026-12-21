@@ -30,10 +30,7 @@ struct SkillLibraryView: View {
         let c = YNTheme.palette(scheme)
         return List {
             // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeader(kicker: "能力", title: "技能")
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+            YNPageHeaderRow(kicker: "能力", title: "技能")
 
             if skills.isEmpty {
                 emptySection(c)
@@ -55,13 +52,7 @@ struct SkillLibraryView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
-        .navigationTitle("")
-        .ynNavAnchor("技能")
-        .navigationBarTitleDisplayMode(.inline)
-        .tint(c.accent)
+        .ynPage(anchor: "技能")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -403,9 +394,7 @@ struct SkillImportView: View {
                 Text("解析结果：名称「\(parsedName)」，描述「\(parsedDescription)」")
             }
 
-            if let notice {
-                Section { Text(notice).font(.caption).foregroundStyle(c.textSecondary) }
-            }
+            YNNoticeSection(text: notice)
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)

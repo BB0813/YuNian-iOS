@@ -35,12 +35,9 @@ struct GroupListView: View {
             // 第 284 轮：kicker 统一成"予念"（另外两页都是品牌名，
             // 只有这里写的是分类名），计数从"没人知道在数什么"的空处
             // 移到副标题。
-            YNPageHeader(kicker: "予念",
+            YNPageHeaderRow(kicker: "予念",
                          title: "群聊",
                          subtitle: groups.isEmpty ? "还没有群" : "\(groups.count) 个群")
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
 
             if groups.isEmpty {
                 Section {
@@ -82,17 +79,9 @@ struct GroupListView: View {
                 }
             }
 
-            if let notice {
-                Section { Text(notice).font(.caption).foregroundStyle(c.textSecondary) }
-            }
+            YNNoticeSection(text: notice)
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
-        .navigationTitle("")
-        .ynNavAnchor("群聊")
-        .navigationBarTitleDisplayMode(.inline)
-        .tint(c.accent)
+        .ynPage(anchor: "群聊")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {

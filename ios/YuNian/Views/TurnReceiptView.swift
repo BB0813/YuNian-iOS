@@ -50,12 +50,8 @@ struct TurnReceiptView: View {
             }
             contextOptionsSection(colors: c)
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
+        .ynListCanvas()
         .navigationTitle(receipt == nil ? "上下文" : "本轮收据")
-        .navigationBarTitleDisplayMode(.inline)
-        .tint(c.accent)
         .onAppear {
             loadContextSettings()
         }

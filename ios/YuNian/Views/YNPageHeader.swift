@@ -58,9 +58,17 @@ struct YNPageHeader: View {
                     .foregroundStyle(c.textSecondary)
             }
             Text(title)
-                // 第 282 轮：细体。Aru 的大标题是 thin —— 粗体大标题配细正文
-                // 会让整页头重脚轻。
-                .font(.largeTitle.weight(.light))
+                // v6：细体改回 Regular。
+                //
+                // v5 这里是 `.largeTitle.weight(.light)`，理由是"Aru 的大标题是 thin"。
+                // 但 `APPLE-DESIGN-CONSTRAINTS.md` **T2** 写的是「禁止 Light / Thin /
+                // UltraLight 字重」，没有任何例外；该文档 §4 又写明"冲突时以本文档为准"。
+                // 一条"我们觉得细体更好看"的产品偏好不能凌驾于硬约束之上 ——
+                // 这正是 DESIGN.md §9 说的"要改就改产品偏好，不是绕过约束"。
+                //
+                // HIG Large Title 本身就是 34pt Regular：量级不变，层级仍靠
+                // kicker（13pt 次级色）+ 标题（34pt）+ 副标题（15pt 次级色）三级拉开。
+                .font(YNTheme.TextStyle.pageTitle)
                 .foregroundStyle(c.textPrimary)
                 // 一行就够 —— 标题不该换行。换行说明它太长，去改文案。
                 .lineLimit(1)

@@ -69,12 +69,8 @@ struct CompanionHubView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
+        .ynListCanvas()
         .navigationTitle(companion?.name ?? "角色")
-        .navigationBarTitleDisplayMode(.inline)
-        .tint(c.accent)
         .toolbar {
             if embeddedInSheet {
                 ToolbarItem(placement: .cancellationAction) {
