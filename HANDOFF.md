@@ -15,12 +15,12 @@
 | 项 | 状态 |
 |---|---|
 | 仓库 | `github.com/YueYingQingMeng/YuNian-iOS`，main 分支 |
-| 最新提交 | 见 `git log -1`（`1d5290f`：FEATURES 状态核对；之前 `febee82` Beta 6、`9c06392` README、`6d53bfb` Issue #2 修复） |
+| 最新提交 | 见 `git log -1`（`76acf19`：FEATURES 实测记录；之前 `febee82` Beta 6、`9c06392` README、`6d53bfb` Issue #2 修复） |
 | 构建 | ✅ 模拟器 + 真机（无签名）都通过 |
 | Rust 测试 | 216 项全过 |
 | iOS 测试 | 878 项全过（72 个测试文件） |
 | 本地关卡 | 35 项全过 |
-| CI | 4 个 job。2026-12-22 晚 macos-26 runner 紧张：真机 IPA job 两次排队满 15 分钟被 GitHub 取消，其余 3 个通过；Beta 6 的 IPA 由本地相同命令 `xcodebuild archive` 产出并校验 |
+| CI | 4 个 job（`76acf19` 全绿）。⚠️ 2026-12-22 晚 macos-26 runner 紧张时，排队满 15 分钟会被 GitHub 取消 —— 遇到 `cancelled` 且没有 runner 名，直接 `gh run rerun <id> --failed` 重跑即可 |
 
 **不要做的事**：
 - 不要再用 xtool / WSL（已迁到原生 Mac + Xcode）
