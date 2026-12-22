@@ -576,8 +576,20 @@ jobs:
           # Apple 账号注册，免费账号申请不到 provisioning profile。
           # 新 ID 取自其 GitHub 账号名，被他人注册的可能性低。
           # 如需再改：设置仓库变量 YUNIAN_BUNDLE_ID 即可覆盖。
+          #
+          # ⚠️ Issue #2（Beta 5）：这里曾经传 PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID"。
+          # 命令行上的 PRODUCT_BUNDLE_IDENTIFIER 会覆盖**所有 target**，于是
+          # App 和 Live Activity 扩展（YuNianLiveActivity.appex）都变成
+          # com.bb0813.yunian —— 侧载工具报 APIInternalError，装不上。
+          # 现在只覆盖 YUNIAN_BUNDLE_ID；project.yml 里各 target 的 Bundle ID
+          # 由它派生（$(YUNIAN_BUNDLE_ID) / .liveactivity / .tests / .designlab）。
           BUNDLE_ID="${YUNIAN_BUNDLE_ID:-com.bb0813.yunian}"
           echo "使用 Bundle ID：$BUNDLE_ID"
+          case "$BUNDLE_ID" in
+            *[!A-Za-z0-9.-]* | "" | .* | *. | *..*)
+              echo "::error::YUNIAN_BUNDLE_ID 不是合法的 Bundle ID：$BUNDLE_ID"
+              exit 1 ;;
+          esac
           set +e
           xcodebuild archive \
             -project YuNian.xcodeproj \
@@ -586,7 +598,7 @@ jobs:
             -destination "generic/platform=iOS" \
             -derivedDataPath "$YN_DD_DEVICE" \
             -archivePath "$RUNNER_TEMP/YuNian.xcarchive" \
-            PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
+            YUNIAN_BUNDLE_ID="$BUNDLE_ID" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -606,6 +618,21 @@ jobs:
           set -euo pipefail
           APP="$RUNNER_TEMP/YuNian.xcarchive/Products/Applications/YuNian.app"
           test -d "$APP" || { echo "找不到 .app：$APP"; ls -R "$RUNNER_TEMP/YuNian.xcarchive" | head -40; exit 1; }
+          # ⚠️ Issue #2 回归断言：App 与每个扩展的 Bundle ID 必须互不相同，
+          # 且扩展 ID 必须是 App ID 的子 ID（"$APP_ID." 前缀）。重复 / 不匹配
+          # 都会让侧载签名失败，宁可在这里挂掉，也别发一个装不上的 IPA。
+          APP_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
+          echo "App Bundle ID：$APP_ID"
+          test -n "$APP_ID" || { echo "::error::读不到 App 的 CFBundleIdentifier"; exit 1; }
+          for EXT in "$APP"/PlugIns/*.appex; do
+            test -d "$EXT" || continue
+            EXT_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$EXT/Info.plist")
+            echo "扩展 $(basename "$EXT") Bundle ID：$EXT_ID"
+            if [ "$EXT_ID" = "$APP_ID" ] || [ "${EXT_ID#"$APP_ID".}" = "$EXT_ID" ]; then
+              echo "::error::扩展 $(basename "$EXT") 的 Bundle ID（$EXT_ID）不是 $APP_ID 的子 ID（或与之相同）"
+              exit 1
+            fi
+          done
           mkdir -p "$RUNNER_TEMP/Payload"
           cp -R "$APP" "$RUNNER_TEMP/Payload/"
           cd "$RUNNER_TEMP"

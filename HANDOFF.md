@@ -1,7 +1,7 @@
 # 予念 iOS · 当前进度与接手说明
 
 > **这份文档是给「对话记录丢失后接手的 AI」看的。**
-> 最后更新：2026-12-04
+> 最后更新：2026-12-23
 > 如果你是新接手的助手，**先读这一份**，再按「快速验证」跑一遍确认基线。
 
 ---
@@ -10,14 +10,15 @@
 
 **予念**是一个 iOS 伴侣聊天 App（SwiftUI + 共用 Rust 引擎）。
 已经能编译、能跑、能装模拟器。功能基本齐全，剩下几项有硬阻塞。
+最新正式发布是 **Beta 5（1.0.0 (5)）**，标签 `v1.0.0-ios-beta.5`。
 
 | 项 | 状态 |
 |---|---|
 | 仓库 | `github.com/YueYingQingMeng/YuNian-iOS`，main 分支 |
-| 最新提交 | `0c85bf6` |
+| 最新提交 | 见 `git log -1`（基线 `9aeaa8a`：UI v6「墨与紫」；其后是 Issue #2 的 Bundle ID 修复） |
 | 构建 | ✅ 模拟器 + 真机（无签名）都通过 |
-| Rust 测试 | 214 项全过 |
-| iOS 测试 | 676 项全过 |
+| Rust 测试 | 216 项全过 |
+| iOS 测试 | 878 项全过（72 个测试文件） |
 | 本地关卡 | 35 项全过 |
 | CI | 4 个 job（最近一次全绿） |
 
@@ -26,6 +27,7 @@
 - 不要改 `core/`、`feature/`（Android 侧，只读）
 - 不要改 DB schema（与 Android Room 共用）
 - 不要给 `PromptOrchestratorOptions` 加字段（UniFFI Record，ABI break）
+- 不要在 CI 命令行传 `PRODUCT_BUNDLE_IDENTIFIER=`（见 §7 构建）
 
 ---
 
@@ -39,7 +41,7 @@ python3 ios/Tools/run_all_gates.py          # 期望：35 项 0 失败
 
 # 2) Rust
 export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:$PATH"
-cd agent-native && cargo test --quiet       # 期望：214 passed
+cd agent-native && cargo test --quiet       # 期望：216 passed
 cd ..
 export PATH="$HOME/.cargo/bin:$PATH"
 
@@ -48,7 +50,7 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 cd ios && xcodegen generate
 xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
   -destination 'platform=iOS Simulator,name=iPhone 18 Pro' \
-  CODE_SIGNING_ALLOWED=NO                   # 期望：676 passed
+  CODE_SIGNING_ALLOWED=NO                   # 期望：878 passed
 ```
 
 ### 环境注意
@@ -57,98 +59,75 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 - Xcode 27 默认不带模拟器 runtime，需 `xcodebuild -downloadPlatform iOS`（8.3GB）
 - 模拟器 GUI 是 `DeviceHub.app`（不是 Simulator.app）：
   `/Applications/Xcode.app/Contents/Applications/DeviceHub.app`
+- 模拟器 UDID（iPhone 18 Pro）：`9C26A41F-C6BB-4E3B-8341-4732157EBD31`
 - idb 点击/滑动/输入失效时：
   `defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool true` 后重启模拟器
 - idb 启动：`idb_companion --udid <UDID> &`，然后 `idb connect localhost 10882`
 - 主页面 tab 坐标（402pt 宽）：「消息」x≈111 ·「通讯录」x≈201 ·「我」x≈292
 - **滚动起点别用 y>700**，会触发回主屏手势
 - 改了 Rust 必须跑 `./scripts/build_agent_ios.sh` 重建框架
+- 模拟器 App 重装后容器 UUID 会变；查数据库路径：
+  `find ~/Library/Developer/CoreSimulator/Devices/$UDID/data/Containers/Data/Application -name 'yunian_database' -not -path '*/tmp/*'`
+- **App 在跑时 WAL 可能读不到最新写入**（外部 `sqlite3` 查询前先 `simctl terminate`）
 
 ---
 
-## 2. 最近两轮做了什么
+## 2. 12-04 之后做了什么（时间顺序）
 
-### 2026-12-04（本轮）
-
-| 项 | 内容 | 提交 |
-|---|---|---|
-| **构建修复** | 误提交的 vim 交换文件 `.MainPages.swift.swp` 被 XcodeGen 当资源加入 target，导致 `CpResource ... No such file` 构建失败。已从版本控制移除，并给 `.gitignore` 补 `*.swp` / `*.swo` / `*~` / `.DS_Store` | `0c85bf6` |
-
-### 2026-12-03
-
-| 项 | 内容 | 提交 |
-|---|---|---|
-| **B13 病娇模式** | Rust 侧加 `yandere_suffix`，在 system prompt 注入【关系倾向】块。**之前只标「Android 有 iOS 未实现」，实际 Rust 根本没消费这个键** | `fab553b` |
-| **C3 快捷指令** | `SendMessageIntent`「跟角色说句话」，不打开 App 直接发 | `766db9b` |
-| **用户发表情** | `sendSticker` 早就实现但**没有 UI 调用**——AI 能发表情、用户不能。补了选择器 | `acef97e` |
-| **全局消息搜索** | 之前两边都搜不到「上周说的那句话」。走 FTS 全库搜 | `47c3abe` |
-| **B16 删除会话** | 连角色一起删；先清消息再删角色（无级联删除，反序会留孤儿行） | `341f5ba` |
-| **E5 新关卡** | `verify_decoration_layout.py` 拦 >400pt 固定 frame（当初撑爆 520pt 的事故） | `48145fa` |
-
-### 修掉的真实 bug
-
-| 问题 | 根因 |
+| 提交 | 内容 |
 |---|---|
-| **头像从来没渲染过** | `scaledToFill` 写在 `frame` 之前，图片按 1080×1033 撑开后被裁掉。日志全正常，只有截图能发现 |
-| **语音消息预览是空白** | 最后一条是 AUDIO 时 `content` 为空串，列表显示空白。补了类型标签 `[语音]` |
-| **列表行高不齐** | 没有时间戳的行右列只有 10pt 蓝点，整行矮一截 |
-| **聊天空态挤在上部** | 用 `padding(.top: 18%)`，系统空态应垂直居中 |
-| **浅色模式导航栏是黑的** | `.toolbarColorScheme(.dark)` 写死，不区分外观 |
+| `0503b7f` | `ARU-ALIGNMENT.md`：以 Aru 为基准的功能与交互盘点矩阵 |
+| `3a56fef` | **B5 群聊**：多位角色依次回应，彼此能看见（iOS 侧编排轮转，不改引擎） |
+| `6723d3b` | `ENGINE-ANALYSIS.md`：硬阻塞项若要动引擎的分析报告 |
+| `6eeca78` | 使用指南补上群聊 / 语音 / 自动化三项，并支持搜索 |
+| `d010078` | 语音链路：按住说话 → 整段回复 → 朗读 |
+| `48cb0d1` | **B11 自动化**：角色每天定时主动留言（打开 App 时补发，诚实标注） |
+| `3f5d3c1` `8cb0ee9` `b67727d` `810115a` | 群聊补全：成员增删 / 改群名、名册下发引擎、`group_id` 归 GROUP 记忆、群内表情与图片 |
+| `2277f17` `03b4bea` | D9 二级页滚动后导航栏补页名锚点（`YNNavAnchor`） |
+| `e600379` | D10/D11 搜索三处硬伤 + 群聊命中归属 |
+| `1d02944` | 自动化补发标注改用注入日历（修 CI 时区偏 8 小时假红） |
+| `1bd7bda` | **Beta 4（1.0.0 (4)）** |
+| `3d33ffa` | 收尾 Issue #1：结束原因补中文映射、Anthropic 留空不再回落 800 |
+| `68bc1c5` | **Beta 5（1.0.0 (5)）** + CI 增量构建缓存 |
+| `8470ccb` | 全量排查出的 8 个功能缺陷（群聊上下文 / 主动留言 / 更新检查 / 搜索等） |
+| `9aeaa8a` | **全量 UI/UX 重写 v6「墨与紫」** |
+| 本轮 | **Issue #2**：Live Activity 扩展 Bundle ID 被 CI 全局覆盖，侧载失败 |
 
-### 文档纠错
+### 其他大块功能（12-04 之前已做，接手时不要重复做）
 
-- **E3（CI 产出 IPA）其实早就做完了**，workflow 一直在上传，只是 BACKLOG 没勾
-- **`ChatViewModel.Capabilities` 是过时声明**：`voiceMessage`/`retry`/`quote` 标着 `false`，但那三个功能第 246/247/252 轮就实现了。已删除
+- **Prompt 缓存策略**（Anthropic `cache_control`）、**语义索引构建**（`MemoryIndexService`，float32 little-endian 金标测试）
+- **Aru 备份导入**（B20）：`.polarisarchive` 自研 ZIP 读取 + 只读 SQLite + 单事务落库
+- **从别的 App 导入聊天记录**（B19）：ChatGPT / Claude `conversations.json` + Markdown
+- **上下文账本**（B15）、**快捷指令**（C3）、**锁屏 Face ID**（C4）、**Live Activity**（C1）
 
 ---
 
-## 3. UI 现状（重要，状态已变）
+## 3. UI 现状
 
-### 现行代码 = 系统语义色方案（第 260 轮）
+### 现行 = v6「墨与紫」（已在 SwiftUI 落地，2026-12-21）
 
-`ios/YuNian/Theme/YNTheme.swift` 已改成**系统语义色映射**：
-`systemBackground` / `label` / `separator` / `systemRed`……浅色深色由系统切换。
-唯一自定义是 `tint`（品牌紫罗兰 `#7C5CE6`）。
-`ios/DESIGN.md` 第 0 节「现行方针」记录了这个决定，并列出**已废弃**的暖夜画布等做法。
+**系统原生骨架 + 一条冷紫识别线。**
+骨架（列表 / 分组 / 导航 / 材质 / 字体 / 无障碍）全部交给系统；
+予念只有四样自有：画布冷紫渐变、`YNPageHeader` 页头、品牌 tint、气泡与抽屉。
 
-### 新 UI 原型（未落地）
+约束见 `ios/DESIGN.md` §0：
 
-用户 2026-12-03 要求用 Open Design 重新做一套**苹果原生风格**的界面。
+- **T1/T2 硬约束**：禁止固定 `Font.system(size:)`，禁止 Light 字重
+- 颜色用系统语义色（`systemGroupedBackground` / `label` / `separator` / `systemRed`…）
+- 组件只有一份实现：`ios/YuNian/Theme/YNPage.swift`（`YNRow` / `YNIconTile` / `YNBadge` /
+  `YNOptionRow` / `YNToast` / `YNInlineNotice` / `YNReasoningBlock` / `YNChatSkeleton` /
+  `YNPageHeaderRow` / `ynPage(anchor:)` / `ynListCanvas()` / `.ynToast($binding)`）
+- 二级页滚动后导航栏接管页名：`YNPageHeader` + `YNNavAnchorState`（页级持有，`List` 会回收行）
 
-**第一版「晨雾信笺」已作废**（用户反馈：自造编辑设计语言，不是苹果原生）。
-**第二版 `yunian-native-ui` 已完成**，按 `/tmp/yunian-native-ui-prompt.md` 的要求做：
+**用户已明确：照搬 Aru 的信息层级，不照搬它的配色。**
+Aru 研究材料在 `/Users/coldbreeze/Dev/Aru-study/`（2.6GB）。
+**合规边界**：不抄 Aru 的配色 / 资源 / 9,507 条文案；不把文档与 IPA 提交进仓库。
 
-- 纯系统组件：`NavigationStack` + `.largeTitle`、`TabView`、`List(.insetGrouped)`、
-  `.searchable`、`.sheet`、`.alert`、SF Symbols、系统字体、系统语义色
-- 唯一自定义：`tint #7C5CE6`
-- 20 个主屏：messages / contacts / me / chat / character / memory / worldbook /
-  skills / stickers / channels / routes / language / appearance / notifications /
-  connections / data / diagnostics / ledger / about / tokens（设计 token 页）
-- 5 个子屏：`channel-edit` / `char-edit` / `entry-edit` / `image-gen` / `skill-detail`
-  （合计 25 屏，均可在原型里点通）
+历史原型（Open Design `yunian-native-ui` / `yunian-new-ui`）只作参考，**不再是待办**。
 
-**文件位置**：
-`~/Library/Application Support/Open Design/namespaces/release-stable/data/projects/yunian-native-ui/index.html`
-（238KB 单文件，2026-12-03 19:20 最后修改；旧版 `yunian-new-ui/` 是作废的那套，保留备查）
+### 设计实验室
 
-**⚠️ 尚未落 SwiftUI。** 落地方向已经明确（系统组件方案与现有 `DESIGN.md` 第 0 节一致），
-所以移植主要是**按原型补齐页面结构与细节**，不是推翻重来。
-
-**已核对原型是否符合要求**（2026-12-04 抽查 `index.html`）：
-
-| 检查 | 结果 |
-|---|---|
-| `NavigationStack` / `.largeTitle` / `.insetGrouped` | ✅ 分别出现 7 / 5 / 24 次 |
-| `.searchable` / `.presentationDetents` | ✅ 6 / 3 次 |
-| 唯一自定义色 | ✅ `--tint: #7C5CE6` |
-| 衬线字体 | ✅ 无（`serif` 只出现在 `sans-serif` 里） |
-| 渐变 / 玻璃 | ✅ 无（`gradient` 全在 iPhone 外壳的金属质感上，`glass` 全是 `magnifyingglass` 图标名） |
-
-移植时按上表核对，不要引入原型里没有的装饰。
-
-### 设计实验室（旧，可忽略）
-
-`ios/YuNianDesignLab/` 是独立 target，不影响生产代码。
+`ios/YuNianDesignLab/` 是独立 target（Bundle ID `com.bb0813.yunian.designlab`），不影响生产代码。
 启动：`xcrun simctl launch "iPhone 18 Pro" com.bb0813.yunian.designlab`
 
 ---
@@ -157,13 +136,14 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 
 | 项 | 阻塞原因 | 能不能解 |
 |---|---|---|
-| **B4 语音通话** | 需要实时音频流 + 流式 TTS，引擎侧要改 | 需大工程 |
-| **B5 群聊** | 引擎需支持多角色轮转；共享 Record 不能加字段 | 需大工程 |
-| **B10 MCP 设置** | Android 的配置格式源码**不在本仓库** | 需用户提供 |
-| **B11 自动化** | iOS 无法后台跑模型，「角色主动发消息」做不到 | 只能「打开 App 时补发」 |
+| **B4 语音通话** | 实时双向音频 + 流式 TTS，引擎侧要改（见 `ENGINE-ANALYSIS.md`：现有 `TtsClient.synthesize` 返回整段 Data）。折中方案「按住说话 → 整段回复 → 朗读」已做 | 需大工程 |
+| **B10 MCP 设置** | 纯 iOS 客户端即可（`AgentToolHost` 已是宿主提供工具，无需改引擎）；只差 Android 侧 `settings_json` 的 MCP 配置格式（源码不在本仓库） | 需用户提供格式 |
 | **C2 桌面小组件** | 需要 App Group（免费签名不支持） | 用户已说不管 |
 | **C5 分享扩展** | 同上 | 用户已说不管 |
 | **C6 iCloud 备份** | 需要付费 entitlement | 用户已说不管 |
+
+> B5 群聊、B11 自动化已完成。E6 标 `[-]`（不适用）。
+> 「B11 自动化」的诚实边界：iOS 不能后台常驻，只能「打开 App 时补发」，设置页与标注都写清了。
 
 ---
 
@@ -171,18 +151,23 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 
 | 想改 | 文件 |
 |---|---|
-| 聊天页 UI | `ios/YuNian/Views/ChatView.swift`（1600+ 行，最大） |
+| 聊天页 UI | `ios/YuNian/Views/ChatView.swift` |
 | 聊天状态机 | `ios/YuNian/Views/ChatViewModel.swift` |
-| Agent 会话 | `ios/YuNian/Agent/ChatSession.swift` |
+| 群聊页 | `ios/YuNian/Views/GroupChatView.swift` + `ios/YuNian/Agent/GroupChatOrchestrator.swift` |
+| 群列表 / 建群 | `ios/YuNian/Views/GroupListView.swift` |
+| Agent 会话 | `ios/YuNian/Agent/ChatSession.swift`（`conversationType` / `speakerId` / `personaId`） |
+| 工具宿主 | `ios/YuNian/Agent/AgentHost.swift`（`AgentToolHostImpl`）、`AgentToolCatalog.swift` |
 | Rust 引擎入口 | `agent-native/src/agent.rs` |
 | 提示词组装 | `agent-native/src/prompt_orchestrator.rs` |
-| 主题 token | `ios/YuNian/Theme/YNTheme.swift`（系统语义色） |
-| 数据库 schema | `ios/YuNian/Data/Schema/YuNianSchema.swift`（**禁区**） |
+| 主题 token | `ios/YuNian/Theme/YNTheme.swift`；共享组件 `YNPage.swift`；页头 `YNPageHeader.swift` |
+| 数据 schema | `ios/YuNian/Data/Schema/YuNianSchema.swift`（**禁区**） |
 | 待办 | `ios/BACKLOG.md` |
 | 功能清单 | `ios/FEATURES.md`（末尾有「验证记录」） |
-| 设计规范 | `ios/DESIGN.md` + `ios/APPLE-HIG-DATA.md` |
-| 本地关卡 | `ios/Tools/verify_*.py`（35 个关卡） |
-| 新 UI 原型 | Open Design `yunian-native-ui/index.html` |
+| Aru 对齐盘点 | `ARU-ALIGNMENT.md` |
+| 硬阻塞分析 | `ENGINE-ANALYSIS.md` |
+| 设计规范 | `ios/DESIGN.md` + `ios/APPLE-DESIGN-CONSTRAINTS.md` + `ios/APPLE-HIG-DATA.md` |
+| 本地关卡 | `ios/Tools/verify_*.py`（35 个关卡，入口 `run_all_gates.py`） |
+| CI | `.github/workflows/ios-agent.yml`（4 job：模拟器测试 / 设备 archive 出未签名 IPA / 等） |
 
 ---
 
@@ -198,6 +183,11 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
    加到 `ios/Tools/verify_own_types.py` 的 `EXTERNAL_ALLOWLIST`，不是改代码
 7. **新增源码根目录**（如新的 extension target）要加进
    `verify_own_types.py` 的 `BUSINESS_DIRS`
+8. **新增 settings 键**要登记到 `verify_literals.py` 的 `allowed_extra`；
+   只读外部 schema 的文件登记到 `verify_swift_sql.py` 的 `FOREIGN_SCHEMA_FILES`
+9. **Bundle ID 只能由 `YUNIAN_BUNDLE_ID` 派生**（`ios/project.yml` settings.base），
+   workflow 只覆盖 `YUNIAN_BUNDLE_ID`，不得在 xcodebuild 命令行传
+   `PRODUCT_BUNDLE_IDENTIFIER`（Issue #2，`verify_ci_workflow.py` 已加断言）
 
 ---
 
@@ -208,12 +198,16 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 - **一个视图只能挂一个 `.sheet`**：多个时只有一个可靠呈现
 - **SwiftUI 类型推断会超时**：复杂表达式先在闭包里算成 `let`，或抽成 `@ViewBuilder` 方法
 - **`ZStack` 按最大子视图定尺寸**：装饰层用 `.overlay`/`.background`，不要做兄弟 `ZStack`
-- **`.searchable` 的搜索框改不了颜色**：它是 UIKit 控件，SwiftUI 修饰符碰不到内部；
-  用 appearance proxy 会连带影响导航栏（试过，把标题弄没了）
+- **`.searchable` 的搜索框改不了颜色**：它是 UIKit 控件，SwiftUI 修饰符碰不到内部
 - **头像放 `HStack` 里会被气泡宽度挤掉**：用 `overlay` + `offset`
 - **`scaledToFill` 必须在 `frame` 之后**：否则按原始尺寸撑开再被裁，头像会完全看不见
-- **Live Activity 的 extension 在 Debug 下必须关 `ENABLE_DEBUG_DYLIB`**：
-  否则 chronod 拉不起来，日志只有 `launch failed`，App 侧却一切正常
+- **Markdown 不能直接 `Text(message.text)`**：`**粗体**` 会原样显示；用
+  `AttributedString(markdown:)` 的 `.inlineOnlyPreservingWhitespace`，失败回落原文（`ChatMarkdown`）
+- **`List` 行里的裸 `Button` 会被多选选择吃掉**：用 `List(selection: $selected)` + `.tag(id)`
+- **`.sheet` 里 `.toolbar` 的闭包可能不触发**：把提交逻辑放到 sheet 内部，用回调通知父视图
+- **抽屉打开时要同时隐藏导航栏和标签栏**：`.toolbar(.hidden, for: .navigationBar)` 与 `.tabBar` 都要
+- **`List` 会回收行**：导航栏锚点这类状态不能放行内，要放页级（`YNNavAnchorState`）
+- **Live Activity 的 extension 在 Debug 下必须关 `ENABLE_DEBUG_DYLIB`**：否则 chronod 拉不起来
 - **WidgetKit extension 必须有自己图标**，否则系统静默杀进程
 
 ### 数据
@@ -222,15 +216,21 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 - **`messages` 对 `companions` 没有级联删除**：删角色前必须显式清消息
 - **`settings_json` 的键必须 snake_case**：写错不报错，静默读不到
 - **Rust 的 `setting_str()` 只读字符串**：下发 Bool 会读不到
-- **往 `unified_memories` 插测试数据必须填对 `deviceId`**（可从 App 里用 LLDB 读）
+- **往 `unified_memories` 插测试数据必须填对 `deviceId`**
+- **群聊落库**：`conversationType = "group"`、`conversationId = groupId`、`senderId` = 发言角色 id（用户发言 0）；单聊 `senderId` 恒 0（Android 契约）
+- **文件选择器不要用 `UTType(filenameExtension:)`**：未注册扩展名拿到动态类型会让文件被灰掉，用 `[.item]`
 
-### 构建
+### 构建 / CI
+- **Issue #2**：`xcodebuild` 命令行的 `PRODUCT_BUNDLE_IDENTIFIER` 会覆盖**所有 target**，
+  App 与 `YuNianLiveActivity.appex` 同 ID → 侧载报 `APIInternalError`。
+  各 target 的 ID 一律写 `$(YUNIAN_BUNDLE_ID)` 或 `$(YUNIAN_BUNDLE_ID).后缀`；
+  workflow 只传 `YUNIAN_BUNDLE_ID`，组装 IPA 时会断言扩展 ID 是 App ID 的子 ID
 - **`Cargo.toml` 的 `strip` 必须是 `"debuginfo"`**：`true` 会让绑定为空
 - **模拟器架构**：xcframework 只有 arm64，`project.yml` 已设
   `EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64`
 - **编辑器临时文件绝不能提交**：`.swp` 会被 XcodeGen 当资源，导致构建失败
-  （已加 `.gitignore`，但 `git add -A` 前仍要留意）
 - **Keychain 在模拟器需要 ad-hoc 签名 + entitlements**，否则 `-34018` 保存失败
+- **模拟器测试用 `CODE_SIGNING_ALLOWED=NO`**；真机需自签
 
 ---
 
@@ -239,9 +239,9 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 用户没有指定方向时，按这个顺序：
 
 1. **问用户哪里用起来有问题**——比自己找效率高
-2. **把 `yunian-native-ui` 原型落成 SwiftUI**——方向已明确（系统组件），
-   与现有 `DESIGN.md` 第 0 节一致，属于补齐细节而非推翻
+2. **等 B10 的 Android MCP 配置格式**（拿到即可纯 iOS 实现，不需改引擎）
 3. **质量加固**：补关键路径测试、检查错误提示、找数据一致性问题
+4. **若有真实设备**：验证 Live Activity、语音听感、快捷指令（模拟器覆盖不到）
 
 **不要**在没有明确需求时大改架构。
-**不要**再从零做一版新 UI —— 方向已经定了，是苹果原生。
+**不要**再重做一版 UI —— v6「墨与紫」是现行方案，改它要走 `DESIGN.md` 决策流程。

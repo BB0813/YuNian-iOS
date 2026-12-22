@@ -95,6 +95,47 @@ def main() -> int:
             "iOS 17-25 分支将零验证（第 180 轮加的，别删）"
         )
 
+    # ── Issue #2 回归断言：Bundle ID 只能通过 YUNIAN_BUNDLE_ID 派生 ──────
+    #
+    # 起因：Beta 5 的 archive 步骤在 xcodebuild 命令行上传了
+    # `PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID"`。命令行设置会覆盖**所有 target**，
+    # 于是 App 与 Live Activity 扩展（YuNianLiveActivity.appex）同为
+    # com.bb0813.yunian，侧载工具报 APIInternalError，IPA 装不上。
+    #
+    # 两道防线都在这里守住：
+    #  ① workflow 里不得出现命令行级的 `PRODUCT_BUNDLE_IDENTIFIER=`
+    #  ② project.yml 里每个 target 的 PRODUCT_BUNDLE_IDENTIFIER 必须写成
+    #     `$(YUNIAN_BUNDLE_ID)` 或 `$(YUNIAN_BUNDLE_ID).xxx`，且互不相同
+    for lineno, line in enumerate(lines, 1):
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            continue
+        if re.match(r"^PRODUCT_BUNDLE_IDENTIFIER=", stripped):
+            problems.append(
+                f"workflow 第 {lineno} 行在命令行上覆盖了 PRODUCT_BUNDLE_IDENTIFIER —— "
+                "会连扩展一起覆盖成同一个 ID（Issue #2），请改传 YUNIAN_BUNDLE_ID"
+            )
+
+    project_yml = REPO_ROOT / "ios/project.yml"
+    if not project_yml.exists():
+        problems.append("找不到 ios/project.yml，无法核对 Bundle ID 派生")
+    else:
+        project_text = project_yml.read_text(encoding="utf-8")
+        if not re.search(r"^\s{4}YUNIAN_BUNDLE_ID:\s*com\.bb0813\.yunian\s*$", project_text, re.M):
+            problems.append("project.yml 的 settings.base 缺少 `YUNIAN_BUNDLE_ID: com.bb0813.yunian`")
+        ids = re.findall(r"^\s+PRODUCT_BUNDLE_IDENTIFIER:\s*(\S+)\s*$", project_text, re.M)
+        if not ids:
+            problems.append("project.yml 未找到任何 PRODUCT_BUNDLE_IDENTIFIER")
+        for bid in ids:
+            if bid != "$(YUNIAN_BUNDLE_ID)" and not bid.startswith("$(YUNIAN_BUNDLE_ID)."):
+                problems.append(
+                    f"project.yml 的 PRODUCT_BUNDLE_IDENTIFIER 写死了 {bid} —— "
+                    "应写成 $(YUNIAN_BUNDLE_ID) 或其 .后缀，否则 CI 覆盖 YUNIAN_BUNDLE_ID 时会分叉（Issue #2）"
+                )
+        dup = sorted({b for b in ids if ids.count(b) > 1})
+        if dup:
+            problems.append(f"project.yml 中有重复的 PRODUCT_BUNDLE_IDENTIFIER：{', '.join(dup)}")
+
     if problems:
         print(f"[FAIL] workflow 不自洽，{len(problems)} 处：")
         for p in problems:

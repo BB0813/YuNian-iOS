@@ -17,7 +17,7 @@ name: YuNian
 options:
   # ⚠️ 第 104 轮：默认 Bundle ID 从 com.yunian.ai 改为 com.bb0813.yunian。
   # 原 ID 很可能已被其他 Apple 账号注册，导致用户用爱思助手免费签名时报
-  # 「描述文件生成失败」。CI 侧还会用命令行再覆盖一层（见 workflow）。
+  # 「描述文件生成失败」。CI 侧通过覆盖 YUNIAN_BUNDLE_ID 换一套 ID（见 workflow）。
   bundleIdPrefix: com.bb0813.yunian
   deploymentTarget:
     iOS: "17.0"
@@ -49,6 +49,11 @@ settings:
     # 和 Release 标签对不上，报 bug 时说不清装的是哪一版。
     # 进入 Beta 起，MARKETING_VERSION 必须与 Release 标签的前缀一致
     # （标签 `v1.0.0-ios-beta.1` ↔ App 内显示 1.0.0 (1)）。
+    # ⚠️ Issue #2（Beta 5）：所有 target 的 Bundle ID 都由这一个变量派生，
+    # 不要在 target 上写死 com.bb0813.yunian.xxx，也不要在 CI 命令行全局传
+    # PRODUCT_BUNDLE_IDENTIFIER（会覆盖所有 target，导致 App 与 Live Activity
+    # 扩展同 ID，侧载工具报 APIInternalError）。CI 只覆盖 YUNIAN_BUNDLE_ID。
+    YUNIAN_BUNDLE_ID: com.bb0813.yunian
     MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "5"
     # ⚠️ 第 80 轮：CommonCrypto 从 target 级**提升到工程级**。
@@ -107,7 +112,7 @@ targets:
 
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.bb0813.yunian
+        PRODUCT_BUNDLE_IDENTIFIER: $(YUNIAN_BUNDLE_ID)
         INFOPLIST_FILE: YuNian/Resources/Info.plist
         # ⚠️ 免费 Apple ID 无法启用 Push Notifications capability。
         #    需要 APNs 时必须使用付费开发者账号 —— 见 docs/ios-port-feasibility.md §3.2。
@@ -140,7 +145,7 @@ targets:
       - target: YuNian
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.bb0813.yunian.tests
+        PRODUCT_BUNDLE_IDENTIFIER: $(YUNIAN_BUNDLE_ID).tests
         GENERATE_INFOPLIST_FILE: YES
 
   # ── 灵动岛 / 锁屏 Live Activity（第 258 轮）───────────────────────
@@ -167,7 +172,7 @@ targets:
       - path: YuNianLiveActivity
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.bb0813.yunian.liveactivity
+        PRODUCT_BUNDLE_IDENTIFIER: $(YUNIAN_BUNDLE_ID).liveactivity
         INFOPLIST_FILE: YuNianLiveActivity/Info.plist
         SKIP_INSTALL: YES
         # ⚠️ WidgetKit extension 必须有自己的图标资源。
@@ -215,7 +220,7 @@ targets:
       - path: YuNianDesignLab
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.bb0813.yunian.designlab
+        PRODUCT_BUNDLE_IDENTIFIER: $(YUNIAN_BUNDLE_ID).designlab
         PRODUCT_NAME: 予念设计实验室
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: 予念实验室
