@@ -70,6 +70,9 @@ EXTERNAL_ALLOWLIST = {
     # EmptyView 是 YuNianTopBar 的默认 actions 占位。
     # ⚠️ 同轮：Rectangle —— HomeScreen.kt:164-169 的 1dp 分割线要用。
     "LinearGradient", "Gradient", "EmptyView", "Rectangle",
+    # SwiftUI 的外部链接按钮（第 288 轮：「我 → 关于 → 意见反馈」，
+    # 打开 GitHub Issues 新建页；由系统决定 App 内还是浏览器打开）。
+    "Link",
     # ActivityKit（灵动岛 / 锁屏 Live Activity）
     # ⚠️ 第 258 轮：系统框架，本仓之外声明。
     # `ChatGenerationAttributes` 是**本仓库自己的类型**（在

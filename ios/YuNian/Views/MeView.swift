@@ -746,6 +746,13 @@ struct MeView: View {
             }
             .disabled(isCheckingUpdate)
             .accessibilityHint("查询 GitHub 上是否有新版本")
+            // 意见反馈（第 288 轮）：App 未上架、没有客服后台，唯一能收反馈的是
+            // GitHub Issues。用系统 Link 交给系统决定在 App 内还是浏览器打开。
+            if let feedbackURL = URL(string: "https://github.com/\(UpdateChecker.repository)/issues/new") {
+                Link(destination: feedbackURL) {
+                    Label("意见反馈", systemImage: "exclamationmark.bubble")
+                }
+            }
         }
     }
 
