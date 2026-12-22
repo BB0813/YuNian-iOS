@@ -10,17 +10,17 @@
 
 **予念**是一个 iOS 伴侣聊天 App（SwiftUI + 共用 Rust 引擎）。
 已经能编译、能跑、能装模拟器。功能基本齐全，剩下几项有硬阻塞。
-最新正式发布是 **Beta 5（1.0.0 (5)）**，标签 `v1.0.0-ios-beta.5`。
+最新正式发布是 **Beta 6（1.0.0 (6)）**，标签 `v1.0.0-ios-beta.6`（修 Issue #2）。
 
 | 项 | 状态 |
 |---|---|
 | 仓库 | `github.com/YueYingQingMeng/YuNian-iOS`，main 分支 |
-| 最新提交 | 见 `git log -1`（基线 `9aeaa8a`：UI v6「墨与紫」；其后是 Issue #2 的 Bundle ID 修复） |
+| 最新提交 | 见 `git log -1`（`1d5290f`：FEATURES 状态核对；之前 `febee82` Beta 6、`9c06392` README、`6d53bfb` Issue #2 修复） |
 | 构建 | ✅ 模拟器 + 真机（无签名）都通过 |
 | Rust 测试 | 216 项全过 |
 | iOS 测试 | 878 项全过（72 个测试文件） |
 | 本地关卡 | 35 项全过 |
-| CI | 4 个 job（最近一次全绿） |
+| CI | 4 个 job。2026-12-22 晚 macos-26 runner 紧张：真机 IPA job 两次排队满 15 分钟被 GitHub 取消，其余 3 个通过；Beta 6 的 IPA 由本地相同命令 `xcodebuild archive` 产出并校验 |
 
 **不要做的事**：
 - 不要再用 xtool / WSL（已迁到原生 Mac + Xcode）
@@ -91,7 +91,9 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 | `68bc1c5` | **Beta 5（1.0.0 (5)）** + CI 增量构建缓存 |
 | `8470ccb` | 全量排查出的 8 个功能缺陷（群聊上下文 / 主动留言 / 更新检查 / 搜索等） |
 | `9aeaa8a` | **全量 UI/UX 重写 v6「墨与紫」** |
-| 本轮 | **Issue #2**：Live Activity 扩展 Bundle ID 被 CI 全局覆盖，侧载失败 |
+| `6d53bfb` | **Issue #2**：Live Activity 扩展 Bundle ID 被 CI 全局覆盖，侧载失败（改为由 `YUNIAN_BUNDLE_ID` 派生 + 组装断言） |
+| `febee82` | **Beta 6（1.0.0 (6)）** + 我 → 关于 → 意见反馈 |
+| `1d5290f` | FEATURES 状态核对（群聊 / 快捷指令 / 主动留言 / 删除会话）；NEXT-AGENT.md 收敛为 Aru 参考索引 |
 
 ### 其他大块功能（12-04 之前已做，接手时不要重复做）
 
