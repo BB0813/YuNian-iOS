@@ -32,6 +32,8 @@ enum MCPOAuth {
         var tokenType: String
         var clientId: String?
         var tokenEndpoint: String?
+        /// RFC 8707 的资源指示器（MCP 服务地址）；刷新令牌时一并回传。
+        var resource: String?
 
         var hasRefresh: Bool {
             !(refreshToken ?? "").isEmpty && !(tokenEndpoint ?? "").isEmpty && !(clientId ?? "").isEmpty
@@ -41,6 +43,7 @@ enum MCPOAuth {
     struct ProtectedResource: Equatable, Sendable {
         var resource: String?
         var authorizationServers: [URL]
+        var scopesSupported: [String]?
     }
 
     struct ServerMetadata: Equatable, Sendable {
@@ -113,7 +116,8 @@ enum MCPOAuth {
                                  redirectURI: String,
                                  codeChallenge: String,
                                  state: String,
-                                 scope: String?) -> URL? {
+                                 scope: String?,
+                                 resource: String? = nil) -> URL? {
         guard var comps = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
         var items = [
             URLQueryItem(name: "response_type", value: "code"),
@@ -124,6 +128,8 @@ enum MCPOAuth {
             URLQueryItem(name: "state", value: state),
         ]
         if let scope, !scope.isEmpty { items.append(URLQueryItem(name: "scope", value: scope)) }
+        // RFC 8707 资源指示器：MCP 规范要求授权请求带上 resource，指明确实要访问的 MCP 服务。
+        if let resource, !resource.isEmpty { items.append(URLQueryItem(name: "resource", value: resource)) }
         // 保留 authorization_endpoint 上已有的查询参数
         comps.queryItems = (comps.queryItems ?? []) + items
         return comps.url
@@ -133,7 +139,11 @@ enum MCPOAuth {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         let servers = (obj["authorization_servers"] as? [String] ?? []).compactMap { URL(string: $0) }
         guard !servers.isEmpty else { return nil }
-        return ProtectedResource(resource: obj["resource"] as? String, authorizationServers: servers)
+        return ProtectedResource(
+            resource: obj["resource"] as? String,
+            authorizationServers: servers,
+            scopesSupported: obj["scopes_supported"] as? [String]
+        )
     }
 
     static func serverMetadata(from data: Data) -> ServerMetadata? {
@@ -149,7 +159,8 @@ enum MCPOAuth {
         )
     }
 
-    static func parseTokens(from data: Data, clientId: String?, tokenEndpoint: URL?, nowMs: Int64) throws -> Tokens {
+    static func parseTokens(from data: Data, clientId: String?, tokenEndpoint: URL?, nowMs: Int64,
+                            resource: String? = nil) throws -> Tokens {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let access = obj["access_token"] as? String, !access.isEmpty
         else {
@@ -164,7 +175,8 @@ enum MCPOAuth {
             expiresAtMs: expiresIn.map { nowMs + Int64($0 * 1000) },
             tokenType: (obj["token_type"] as? String) ?? "Bearer",
             clientId: clientId,
-            tokenEndpoint: tokenEndpoint?.absoluteString
+            tokenEndpoint: tokenEndpoint?.absoluteString,
+            resource: resource
         )
     }
 
@@ -273,18 +285,23 @@ enum MCPOAuth {
         else {
             throw MCPError.invalidResponse("没有可用的刷新令牌")
         }
-        let body = formBody([
+        var pairs: [(String, String)] = [
             ("grant_type", "refresh_token"),
             ("refresh_token", refreshToken),
             ("client_id", clientId),
-        ])
+        ]
+        if let resource = tokens.resource, !resource.isEmpty {
+            pairs.append(("resource", resource))
+        }
+        let body = formBody(pairs)
         let (status, data) = try await http(endpoint, method: "POST", body: body,
                                             contentType: "application/x-www-form-urlencoded", transport: transport)
         guard (200...299).contains(status) else {
             throw MCPError.httpStatus(status, MCPClient.errorText(from: data))
         }
         var updated = try parseTokens(from: data, clientId: clientId, tokenEndpoint: endpoint,
-                                 nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+                                      nowMs: Int64(Date().timeIntervalSince1970 * 1000),
+                                      resource: tokens.resource)
         if updated.refreshToken == nil { updated.refreshToken = tokens.refreshToken }
         if updated.expiresAtMs == nil { updated.expiresAtMs = nil }
         return updated
@@ -303,6 +320,10 @@ enum MCPOAuth {
 
         // 1. 受保护资源元数据（没有就退回：把服务地址的 origin 当 issuer）
         let resource = await discoverProtectedResource(serverURL: serverURL, transport: transport)
+        let resourceIndicator = resource?.resource ?? serverURL.absoluteString
+        let scopeValue = (resource?.scopesSupported?.isEmpty == false)
+            ? resource?.scopesSupported?.joined(separator: " ")
+            : nil
         var issuer: URL?
         if let first = resource?.authorizationServers.first {
             issuer = first
@@ -333,7 +354,8 @@ enum MCPOAuth {
             redirectURI: redirectURI,
             codeChallenge: pkce.challenge,
             state: state,
-            scope: nil
+            scope: scopeValue,
+            resource: resourceIndicator
         ) else {
             throw MCPError.invalidResponse("无法构造授权地址")
         }
@@ -341,21 +363,26 @@ enum MCPOAuth {
         let callback = try await presenter.authenticate(url: authorizeURL, callbackScheme: callbackScheme)
         let code = try authorizationCode(from: callback, expectedState: state)
 
-        // 5. 换令牌
-        let body = formBody([
+        // 5. 换令牌（RFC 8707：token 请求同样带 resource）
+        var tokenPairs: [(String, String)] = [
             ("grant_type", "authorization_code"),
             ("code", code),
             ("redirect_uri", redirectURI),
             ("client_id", clientId),
             ("code_verifier", pkce.verifier),
-        ])
+        ]
+        if !resourceIndicator.isEmpty {
+            tokenPairs.append(("resource", resourceIndicator))
+        }
+        let body = formBody(tokenPairs)
         let (status, data) = try await http(metadata.tokenEndpoint, method: "POST", body: body,
                                             contentType: "application/x-www-form-urlencoded", transport: transport)
         guard (200...299).contains(status) else {
             throw MCPError.httpStatus(status, MCPClient.errorText(from: data))
         }
         let tokens = try parseTokens(from: data, clientId: clientId, tokenEndpoint: metadata.tokenEndpoint,
-                                nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+                                     nowMs: Int64(Date().timeIntervalSince1970 * 1000),
+                                     resource: resourceIndicator)
         try saveTokens(tokens, server.id)
         return tokens
     }

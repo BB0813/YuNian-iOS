@@ -385,10 +385,11 @@ enum MCPToolBridge {
         do {
             return try await connection.callTool(name: toolName, argumentsJson: argumentsJson)
         } catch {
-            // 长连接断了 / 会话失效：重建一次。
+            // ⚠️ 不自动重试：旧版 SSE 里 POST 已返回 202 而响应丢失时，
+            // 我们无法区分「没执行」和「执行了但回包没回来」——重试可能让写操作生效两次。
+            // 只把坏掉的长连接清掉（下一次调用会重新握手），错误如实交回模型由它决定。
             mcpRuntime.setLegacyConnection(nil, for: server.id)
-            let fresh = try await connect()
-            return try await fresh.callTool(name: toolName, argumentsJson: argumentsJson)
+            throw error
         }
     }
 

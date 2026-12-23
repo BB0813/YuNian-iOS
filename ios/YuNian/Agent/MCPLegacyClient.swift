@@ -139,10 +139,17 @@ final class MCPLegacyConnection: @unchecked Sendable {
             "capabilities": [:] as [String: Any],
             "clientInfo": ["name": "YuNian iOS", "version": "1.0.0"],
         ]
-        _ = try await connection.request(method: "initialize", params: params,
-                                         timeout: MCPClient.initializeTimeout)
-        try await connection.notify(method: "notifications/initialized")
-        return connection
+        do {
+            _ = try await connection.request(method: "initialize", params: params,
+                                             timeout: MCPClient.initializeTimeout)
+            try await connection.notify(method: "notifications/initialized")
+            return connection
+        } catch {
+            // 握手失败要把长连接关掉 —— 否则阅读任务与 socket 会一直挂着，
+            // 调用方拿到的只是一个 error，没有任何句柄可用来清理。
+            connection.close()
+            throw error
+        }
     }
 
     // MARK: - 对外操作

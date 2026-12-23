@@ -612,17 +612,22 @@ final class MCPTests: XCTestCase {
                                            headerFields: ["Content-Type": "application/json"])!
             return (data, response)
         }
-        let refreshed = try await MCPOAuth.refresh(tokens: tokens, transport: transport)
+        var withResource = tokens
+        withResource.resource = "https://mcp.example"
+        let refreshed = try await MCPOAuth.refresh(tokens: withResource, transport: transport)
         XCTAssertEqual(refreshed.accessToken, "at2")
         XCTAssertEqual(refreshed.refreshToken, "rt1", "响应没给新 refresh_token 要保留旧的")
         XCTAssertTrue(seenBody.contains("grant_type=refresh_token"))
         XCTAssertTrue(seenBody.contains("refresh_token=rt1"))
         XCTAssertTrue(seenBody.contains("client_id=cid"))
+        XCTAssertTrue(seenBody.contains("resource=https%3A%2F%2Fmcp.example"), "刷新请求同样要带 resource")
     }
 
     @MainActor
     private final class MockBrowser: MCPOAuthBrowserPresenting {
+        var lastAuthorizeURL: URL?
         func authenticate(url: URL, callbackScheme: String) async throws -> URL {
+            lastAuthorizeURL = url
             let state = MCPOAuth.parseQueryItems(url)["state"] ?? ""
             return URL(string: "yunian-mcp://oauth/callback?code=the-code&state=\(state)")!
         }
@@ -636,7 +641,9 @@ final class MCPTests: XCTestCase {
             var payload: [String: Any] = [:]
             switch (request.httpMethod ?? "GET", url) {
             case ("GET", "https://mcp.example/.well-known/oauth-protected-resource/mcp"):
-                payload = ["resource": "https://mcp.example", "authorization_servers": ["https://auth.example"]]
+                payload = ["resource": "https://mcp.example",
+                           "authorization_servers": ["https://auth.example"],
+                           "scopes_supported": ["mcp:tools"]]
             case ("GET", "https://auth.example/.well-known/oauth-authorization-server"):
                 payload = ["issuer": "https://auth.example",
                            "authorization_endpoint": "https://auth.example/authorize",
@@ -648,6 +655,7 @@ final class MCPTests: XCTestCase {
                 let body = String(data: request.httpBody ?? Data(), encoding: .utf8) ?? ""
                 let ok = body.contains("code=the-code") && body.contains("client_id=dyn-client")
                     && body.contains("grant_type=authorization_code") && body.contains("code_verifier=")
+                    && body.contains("resource=https%3A%2F%2Fmcp.example")
                 payload = ok ? ["access_token": "at-final", "refresh_token": "rt-final", "expires_in": 3600, "token_type": "Bearer"]
                              : ["error": "invalid_request"]
             default:
@@ -661,14 +669,19 @@ final class MCPTests: XCTestCase {
         }
         let server = MCPServerConfig(id: "s-oauth", name: "OAuth Demo", url: serverURL.absoluteString)
         var saved: MCPOAuth.Tokens?
-        let tokens = try await MCPOAuth.login(server: server, transport: transport, browser: MockBrowser()) { tokens, _ in
+        let browser = MockBrowser()
+        let tokens = try await MCPOAuth.login(server: server, transport: transport, browser: browser) { tokens, _ in
             saved = tokens
         }
         XCTAssertEqual(tokens.accessToken, "at-final")
         XCTAssertEqual(tokens.refreshToken, "rt-final")
         XCTAssertEqual(tokens.clientId, "dyn-client")
         XCTAssertEqual(tokens.tokenEndpoint, "https://auth.example/token")
+        XCTAssertEqual(tokens.resource, "https://mcp.example")
         XCTAssertEqual(saved?.accessToken, "at-final")
+        let items = MCPOAuth.parseQueryItems(try XCTUnwrap(browser.lastAuthorizeURL))
+        XCTAssertEqual(items["resource"], "https://mcp.example")
+        XCTAssertEqual(items["scope"], "mcp:tools")
     }
 
 }

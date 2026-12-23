@@ -20,7 +20,7 @@
 | Rust 测试 | 216 项全过 |
 | iOS 测试 | 922 项全过（73 个测试文件） |
 | 本地关卡 | 35 项全过 |
-| CI | 4 个 job（`9abc613` 全绿）。⚠️ 2026-12-22 晚 macos-26 runner 紧张时，排队满 15 分钟会被 GitHub 取消 —— 遇到 `cancelled` 且没有 runner 名，直接 `gh run rerun <id> --failed` 重跑即可 |
+| CI | 4 个 job（`4b0a678` 全绿）。⚠️ 2026-12-22 晚 macos-26 runner 紧张时，排队满 15 分钟会被 GitHub 取消 —— 遇到 `cancelled` 且没有 runner 名，直接 `gh run rerun <id> --failed` 重跑即可 |
 
 **不要做的事**：
 - 不要再用 xtool / WSL（已迁到原生 Mac + Xcode）
@@ -95,6 +95,7 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 | `615924b` | **Beta 6（1.0.0 (6)）** + 我 → 关于 → 意见反馈 |
 | `eba63b8` | FEATURES 状态核对（群聊 / 快捷指令 / 主动留言 / 删除会话）；NEXT-AGENT.md 收敛为 Aru 参考索引 |
 | `9410fb5` | **B10 MCP 设置**（第 289 轮：Streamable HTTP 客户端 + `mcp__<服务>__<工具>` 桥接 + 「我 → AI 能力 → MCP 服务」）与 **B4 语音通话**（第 290 轮：全屏通话页，流式按句朗读 + 打断） |
+| 本轮 | 自查修复：旧版 SSE 握手失败关闭长连接；旧版 SSE 工具调用失败不盲目重试（防副作用重复）；打断窗口期丢弃迟到回复；OAuth 补 RFC 8707 `resource` 与 `scopes_supported` |
 | `7a8fe9e` | **MCP 第二期**（第 291 轮：旧版 HTTP+SSE / OAuth 2.1 + PKCE / JSON 导入与格式适配层）与 **语音通话进阶**（持续对话 / 全双工打断 / 回声消除 / 后台音频 / 系统中断）；**Beta 7（1.0.0 (7)）** |
 
 ### 其他大块功能（12-04 之前已做，接手时不要重复做）

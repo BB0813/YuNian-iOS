@@ -341,13 +341,16 @@ final class VoiceCallController: ObservableObject {
         monitorRestartTask = nil
         let text = liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         stopPlayback()
-        if session.isRunning {
+        // 只要本回合还在等回复（包括 send 已提交、performTurn 还没来得及把 isRunning 置真的窗口），
+        // 就把这一回合标记为丢弃 —— 否则中断后迟到的回复会被当成正常回复念出来。
+        let hadPendingTurn = awaitingReply || session.isRunning
+        if hadPendingTurn {
             discardCurrentTurn = true
-            awaitingReply = false
-            session.cancel(in: environment)
-        } else {
-            awaitingReply = false
         }
+        if session.isRunning {
+            session.cancel(in: environment)
+        }
+        awaitingReply = false
         statusText = nil
         manualStop = false
         phase = .listening
