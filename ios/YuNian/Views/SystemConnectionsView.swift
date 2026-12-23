@@ -342,7 +342,7 @@ struct SystemConnectionsView: View {
     }
 
     private static func toolNames(inToolset toolset: String) -> [String] {
-        AgentToolCatalog.definitions
+        AgentToolCatalog.allDefinitions
             .filter { $0.toolsets.contains(toolset) }
             .map { toolTitle($0.name) }
     }

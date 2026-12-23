@@ -1,0 +1,166 @@
+import Foundation
+
+/// MCP（Model Context Protocol）服务配置与本地存储（第 289 轮，BACKLOG B10）。
+///
+/// ## 存哪
+/// - **配置**：`app_meta` 的 `mcp.servers`（JSON 数组）。不新增表、不改 schema、
+///   也不往 `settings_json` 里塞键 —— 引擎不认识 MCP，工具由宿主（iOS）直接提供，
+///   Rust 只拿到 `ToolDefinition` 并在需要时回调 `AgentToolHost`。
+/// - **访问令牌**：钥匙串 `mcp_token_<serverId>`，与 API Key 同一套存取路径。
+///   明文 Token 绝不落 `app_meta`，也不进备份。
+/// - **工具清单缓存**：`app_meta` 的 `mcp.tools.<serverId>`。没有缓存时该服务
+///   等价于「还没连过」，启动时只按缓存装配，后台再刷新。
+///
+/// ## 为什么先只有 `http`
+/// MCP 现行规范（2025-03-26）的「Streamable HTTP」是唯一要求的传输；
+/// 旧版 HTTP+SSE 留作第二期，配置里保留 `transport` 字段，将来新增取值不用换结构。
+struct MCPServerConfig: Codable, Equatable, Identifiable, Sendable {
+
+    var id: String
+    var name: String
+    var url: String
+    /// 目前只有 `"http"`（Streamable HTTP）。
+    var transport: String
+    var enabled: Bool
+
+    static let httpTransport = "http"
+
+    init(id: String = UUID().uuidString,
+         name: String,
+         url: String,
+         transport: String = MCPServerConfig.httpTransport,
+         enabled: Bool = true) {
+        self.id = id
+        self.name = name
+        self.url = url
+        self.transport = transport
+        self.enabled = enabled
+    }
+}
+
+/// MCP 服务的一项工具（`tools/list` 的结果，也是缓存的最小单位）。
+struct MCPToolDescriptor: Codable, Equatable, Sendable {
+    var name: String
+    var description: String
+    /// 已归一化的 JSON Schema 字符串（保证是一个 JSON 对象）。
+    var inputSchemaJson: String
+}
+
+/// MCP 配置的校验与归一化（纯函数，便于单测）。
+enum MCPServerValidation {
+
+    static let maxNameLength = 40
+    static let maxURLLength = 2000
+
+    /// 名称去首尾空白；空名给一个可读的兜底（保存时仍要求非空，见 `error`）。
+    static func cleanName(_ raw: String) -> String {
+        String(raw.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxNameLength))
+    }
+
+    /// 地址去首尾空白与末尾多余的 `/`。
+    static func cleanURL(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.hasSuffix("/") && s.count > "https://".count { s.removeLast() }
+        return String(s.prefix(maxURLLength))
+    }
+
+    /// 校验并返回**可读的错误文案**；通过返回 nil。
+    ///
+    /// 只接受 http / https —— 本地 `.localhost` 调试也走 http，所以不强制 https；
+    /// 但 file:// / ftp:// 之类不是 MCP 传输，一律拒绝。
+    static func error(name: String, url: String) -> String? {
+        let n = cleanName(name)
+        if n.isEmpty { return "请填写服务名称" }
+        let u = cleanURL(url)
+        if u.isEmpty { return "请填写服务地址" }
+        guard let parsed = URL(string: u),
+              let scheme = parsed.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = parsed.host, !host.isEmpty
+        else {
+            return "服务地址需要是 http:// 或 https:// 开头的完整地址"
+        }
+        if u.contains(where: { $0.isWhitespace }) {
+            return "服务地址里不能有空格"
+        }
+        return nil
+    }
+}
+
+/// MCP 配置 / 缓存 / 令牌的读写（`app_meta` + 钥匙串）。
+enum MCPServerStore {
+
+    static let serversKey = "mcp.servers"
+    static let toolsCachePrefix = "mcp.tools."
+    static let tokenKeyPrefix = "mcp_token_"
+
+    // MARK: - 服务配置
+
+    static func servers(from repo: ApiConfigRepository) -> [MCPServerConfig] {
+        guard let raw = try? repo.metaValue(forKey: serversKey),
+              let data = raw.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([MCPServerConfig].self, from: data)
+        else { return [] }
+        return decoded
+    }
+
+    static func save(_ servers: [MCPServerConfig], to repo: ApiConfigRepository) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = try encoder.encode(servers)
+        guard let text = String(data: data, encoding: .utf8) else { return }
+        try repo.setMetaValue(text, forKey: serversKey)
+    }
+
+    // MARK: - 工具缓存
+
+    static func cachedTools(serverId: String, from repo: ApiConfigRepository) -> [MCPToolDescriptor] {
+        guard let raw = try? repo.metaValue(forKey: toolsCachePrefix + serverId),
+              let data = raw.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([MCPToolDescriptor].self, from: data)
+        else { return [] }
+        return decoded
+    }
+
+    static func saveCachedTools(_ tools: [MCPToolDescriptor],
+                                serverId: String,
+                                to repo: ApiConfigRepository) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = try encoder.encode(tools)
+        guard let text = String(data: data, encoding: .utf8) else { return }
+        try repo.setMetaValue(text, forKey: toolsCachePrefix + serverId)
+    }
+
+    static func removeCachedTools(serverId: String, from repo: ApiConfigRepository) {
+        try? repo.setMetaValue(nil, forKey: toolsCachePrefix + serverId)
+    }
+
+    // MARK: - 令牌
+
+    static func tokenKey(serverId: String) -> String {
+        tokenKeyPrefix + serverId
+    }
+
+    /// 读取令牌；钥匙串不可用（未签名模拟器 / 条目损坏）一律按空串处理。
+    static func token(for serverId: String) -> String {
+        KeychainStore.string(for: tokenKey(serverId: serverId)) ?? ""
+    }
+
+    /// 写令牌。空串 = 删除该服务的令牌（与 `app_meta` 的「空即删键」同语义）。
+    static func setToken(_ token: String?, for serverId: String) throws {
+        let trimmed = token?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let key = tokenKey(serverId: serverId)
+        if trimmed.isEmpty {
+            _ = KeychainStore.remove(key)
+        } else {
+            try KeychainStore.set(trimmed, for: key)
+        }
+    }
+
+    /// 删除服务时的清理：令牌 + 工具缓存（配置由调用方从数组里移除）。
+    static func purge(serverId: String, from repo: ApiConfigRepository) {
+        _ = KeychainStore.remove(tokenKey(serverId: serverId))
+        removeCachedTools(serverId: serverId, from: repo)
+    }
+}

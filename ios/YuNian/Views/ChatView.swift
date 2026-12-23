@@ -58,6 +58,8 @@ private struct ChatViewContent: View {
     /// 现在全部合并成**一个** `.sheet(item:)`，按枚举分支渲染。
     /// 这不是风格问题：**一个视图只能有一个可靠的呈现锚点**。
     @State private var activeSheet: ActiveSheet?
+    /// 语音通话页（第 290 轮）：全屏覆盖，与聊天共用同一个会话。
+    @State private var showVoiceCall = false
 
     // MARK: 消息多选（第 257 轮）
     @State private var selectionMode = false
@@ -320,6 +322,14 @@ private struct ChatViewContent: View {
                 }
             }
         }
+        // 语音通话（第 290 轮）：全屏通话页与聊天共用同一个 ChatSession。
+        // 打开期间压住聊天页的自动朗读（由通话控制器逐句朗读）。
+        .fullScreenCover(isPresented: $showVoiceCall) {
+            VoiceCallView(companionId: model.companionId, environment: environment)
+        }
+        .onChange(of: showVoiceCall) { _, active in
+            model.setVoiceCallActive(active)
+        }
         // 输入栏按钮只写 `model.composerSheet`（它在 safeAreaInset 里，
         // 不能自己呈现），这里把它转成统一锚点的状态。
         .onChange(of: model.composerSheet) { _, new in
@@ -443,6 +453,14 @@ private struct ChatViewContent: View {
                 } label: {
                     Label("发表情", systemImage: "face.smiling")
                 }
+                // 语音通话（第 290 轮，BACKLOG B4）：打开前先停掉聊天页里正在播的朗读，
+                // 否则两个播放器会同时出声。
+                Button {
+                    model.stopSpeaking()
+                    showVoiceCall = true
+                } label: {
+                    Label("语音通话", systemImage: "phone")
+                }
                 Button {
                     model.composerSheet = .ledger
                 } label: {
@@ -456,7 +474,7 @@ private struct ChatViewContent: View {
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
-            .accessibilityLabel("更多：发送照片、发表情、上下文账本、画一张")
+            .accessibilityLabel("更多：发送照片、发表情、语音通话、上下文账本、画一张")
         }
     }
 

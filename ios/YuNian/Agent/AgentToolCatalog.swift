@@ -127,6 +127,20 @@ enum AgentToolCatalog {
     /// 别直接把这一份传给 `AgentTurnRequest.tools`，那会绕过用户的可见性开关。
     private(set) static var definitions: [ToolDefinition] = []
 
+    /// 动态来源的工具（MCP，第 289 轮）—— 由 `MCPToolBridge` 装配 / 刷新。
+    ///
+    /// 与 `definitions` 分开存：`install(...)` 重建的是内置目录，而 MCP 工具
+    /// 跟着用户配置变化；`gatedDefinitions` 把两者合起来下发。
+    private(set) static var extraDefinitions: [ToolDefinition] = []
+
+    /// 整个工具目录（内置 + 动态）。界面展示工具名时用这一份。
+    static var allDefinitions: [ToolDefinition] { definitions + extraDefinitions }
+
+    /// 由 `MCPToolBridge` 调用：替换动态工具定义。
+    static func setExtraDefinitions(_ tools: [ToolDefinition]) {
+        extraDefinitions = tools
+    }
+
     /// 下发给模型的工具定义：先按**模型可见性**过滤，再按**写入确认**改类别。
     ///
     /// ## 可见性
@@ -142,7 +156,7 @@ enum AgentToolCatalog {
     /// Android 走的是同一条链（`AiTool.requiresConfirmation`
     /// → `deriveToolCategory` → Commerce），这里只是把映射放在宿主侧。
     static func gatedDefinitions(_ settings: ToolSettings) -> [ToolDefinition] {
-        gated(definitions, settings: settings)
+        gated(allDefinitions, settings: settings)
     }
 
     /// 门控的**纯函数**形态（便于单测：不必真装一遍目录）。
@@ -171,7 +185,7 @@ enum AgentToolCatalog {
     /// 目录里出现过的工具集（界面据此生成开关，**不硬编码** ——
     /// 将来 Rust 加了新工具集，界面自动多一项）。
     static func knownToolsets() -> [String] {
-        Array(Set(definitions.flatMap(\.toolsets))).sorted()
+        Array(Set(allDefinitions.flatMap(\.toolsets))).sorted()
     }
 }
 

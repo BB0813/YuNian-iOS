@@ -143,6 +143,9 @@ final class ChatViewModel: ObservableObject {
     /// 不受全局「自动朗读」开关（默认关）影响。它是**一次性**的：
     /// 这一轮助手消息落地就消费掉，绝不留到下一轮（否则普通打字的回复会突然出声）。
     private var pendingVoiceRead = false
+    /// 语音通话页是否开着（第 290 轮）。开着时聊天页的自动朗读让位给通话控制器 ——
+    /// 同一句回复不能由两个播放器各念一遍。
+    private var isVoiceCallActive = false
 
     private var draftKey: String { "chat.draft.\(companionId)" }
 
@@ -538,6 +541,10 @@ final class ChatViewModel: ObservableObject {
     /// 4. 用户没有正在听另一条（`ttsStates` 里没有进行中的状态）
     private func autoReadIfNeeded(_ messages: [ChatSession.Message]) {
         defer { lastSeenMessageCount = messages.count }
+        guard !isVoiceCallActive else {
+            pendingVoiceRead = false
+            return
+        }
         guard let last = messages.last else { return }
         let decision = Self.voiceReadDecision(
             initialLoadDone: didFinishInitialLoad,
@@ -582,6 +589,16 @@ final class ChatViewModel: ObservableObject {
         let speakable = basicGate && lastIsAssistantText
         let should = speakable && (voiceReadPending || globalAutoRead)
         return (should, consume)
+    }
+
+    /// 通话页打开/关闭时由 ChatView 调用（第 290 轮）。
+    ///
+    /// 开着时压住聊天页自动朗读（通话控制器负责逐句朗读）；关闭时把「已看过」计数
+    /// 对齐到当前消息数，避免把通话期间落进来的回复当成「刚新增」再念一遍。
+    func setVoiceCallActive(_ active: Bool) {
+        isVoiceCallActive = active
+        lastSeenMessageCount = session.messages.count
+        if active { pendingVoiceRead = false }
     }
 
     /// 语音对话：识别出的文字**直接作为这一轮输入发送**，并要求朗读回复一次。

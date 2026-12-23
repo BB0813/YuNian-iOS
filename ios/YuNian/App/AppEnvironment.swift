@@ -239,6 +239,11 @@ final class AppEnvironment: ObservableObject {
                 StickerToolBridge(database: database).pick(argumentsJson: argsJson)
             }
 
+            // MCP 工具（第 289 轮，B10）：先按缓存同步装配，再后台联网刷新启用的服务。
+            // 必须在 `AgentToolCatalog.install` 之后 —— MCP 工具是追加到目录上的。
+            MCPToolBridge.sync(host: toolHost, repository: apiConfigs)
+            Task { await MCPToolBridge.refreshAll(host: toolHost, repository: apiConfigs) }
+
             // 首启播种：Rust 的 load_companion 会按 id 读 companions；
             // 没有伴侣行就无法进行带人设的回合（Rust 返回 Err）。
             seedDefaultCompanionIfNeeded(companions)
@@ -788,6 +793,14 @@ final class AppEnvironment: ObservableObject {
     /// - `apiKey` 来自 Keychain 而非现取现解密 api_configs 行：M2 凭证入口只写
     ///   Keychain，因此这里等价于「读 Keychain 现值」。
     ///   **PARTNER 门控已按 Android 语义实现**（读取当前启用配置的 provider）。
+    /// MCP 配置变化后调用（第 289 轮，B10）：按缓存即时重装，再后台刷新工具清单。
+    /// 立即生效的只是缓存里的旧清单；新清单要等网络刷新完成后的下一回合才会出现。
+    func refreshMCPTools() {
+        guard let repo = apiConfigs else { return }
+        MCPToolBridge.sync(host: toolHost, repository: repo)
+        Task { await MCPToolBridge.refreshAll(host: toolHost, repository: repo) }
+    }
+
     func syncRuntimeConfig() {
         guard let runtime else { return }
         // ⚠️ 第 107 轮：与 boot() 用同一个构造路径，不要在这里重新拼 settings。

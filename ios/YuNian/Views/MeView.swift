@@ -307,6 +307,18 @@ struct MeView: View {
                 )
             }
 
+            // MCP 服务（第 289 轮，BACKLOG B10）：把外部 MCP Server 的工具接进对话。
+            NavigationLink {
+                MCPListView()
+            } label: {
+                YNSettingsRow(
+                    icon: "puzzlepiece.extension",
+                    title: "MCP 服务",
+                    subtitle: "接入外部 MCP Server，让角色在对话里调用它们提供的工具。",
+                    badge: mcpBadge
+                )
+            }
+
             // 病娇模式（第 262 轮，BACKLOG B13）。
             //
             // ## 为什么放在这里
@@ -538,6 +550,15 @@ struct MeView: View {
     private var promptCacheBadge: String {
         guard let repo = environment.apiConfigs else { return "—" }
         return PromptCachePolicy.load(from: repo).title
+    }
+
+    /// MCP 徽标（第 289 轮）：显示接入且启用的服务数；没配过明说"未配置"。
+    private var mcpBadge: String {
+        guard let repo = environment.apiConfigs else { return "—" }
+        let servers = MCPServerStore.servers(from: repo)
+        if servers.isEmpty { return "未配置" }
+        let enabled = servers.filter(\.enabled).count
+        return enabled == 0 ? "已停用" : "\(enabled) 个服务"
     }
 
     /// 通知徽标：如实显示"现在会不会响"（第 227 轮）。
