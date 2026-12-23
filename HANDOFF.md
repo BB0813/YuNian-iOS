@@ -15,10 +15,10 @@
 | 项 | 状态 |
 |---|---|
 | 仓库 | `github.com/YueYingQingMeng/YuNian-iOS`，main 分支 |
-| 最新提交 | 见 `git log -1`（`9abc613`：FEATURES 实测记录；之前 `615924b` Beta 6、`f407d4c` README、`9a09692` Issue #2 修复） |
+| 最新提交 | 见 `git log -1`（`9410fb5`：MCP 设置 + 语音通话；之前 `615924b` Beta 6、`9a09692` Issue #2 修复） |
 | 构建 | ✅ 模拟器 + 真机（无签名）都通过 |
 | Rust 测试 | 216 项全过 |
-| iOS 测试 | 878 项全过（72 个测试文件） |
+| iOS 测试 | 911 项全过（73 个测试文件） |
 | 本地关卡 | 35 项全过 |
 | CI | 4 个 job（`9abc613` 全绿）。⚠️ 2026-12-22 晚 macos-26 runner 紧张时，排队满 15 分钟会被 GitHub 取消 —— 遇到 `cancelled` 且没有 runner 名，直接 `gh run rerun <id> --failed` 重跑即可 |
 
@@ -94,6 +94,7 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 | `9a09692` | **Issue #2**：Live Activity 扩展 Bundle ID 被 CI 全局覆盖，侧载失败（改为由 `YUNIAN_BUNDLE_ID` 派生 + 组装断言） |
 | `615924b` | **Beta 6（1.0.0 (6)）** + 我 → 关于 → 意见反馈 |
 | `eba63b8` | FEATURES 状态核对（群聊 / 快捷指令 / 主动留言 / 删除会话）；NEXT-AGENT.md 收敛为 Aru 参考索引 |
+| `9410fb5` | **B10 MCP 设置**（第 289 轮：Streamable HTTP 客户端 + `mcp__<服务>__<工具>` 桥接 + 「我 → AI 能力 → MCP 服务」）与 **B4 语音通话**（第 290 轮：全屏通话页，流式按句朗读 + 打断） |
 
 ### 其他大块功能（12-04 之前已做，接手时不要重复做）
 
@@ -134,18 +135,19 @@ Aru 研究材料在 `/Users/coldbreeze/Dev/Aru-study/`（2.6GB）。
 
 ---
 
-## 4. 剩余未完成项（全部有硬阻塞）
+## 4. 剩余未完成项
 
-| 项 | 阻塞原因 | 能不能解 |
+| 项 | 状态 / 阻塞原因 | 能不能解 |
 |---|---|---|
-| **B4 语音通话** | 实时双向音频 + 流式 TTS，引擎侧要改（见 `ENGINE-ANALYSIS.md`：现有 `TtsClient.synthesize` 返回整段 Data）。折中方案「按住说话 → 整段回复 → 朗读」已做 | 需大工程 |
-| **B10 MCP 设置** | 纯 iOS 客户端即可（`AgentToolHost` 已是宿主提供工具，无需改引擎）；只差 Android 侧 `settings_json` 的 MCP 配置格式（源码不在本仓库） | 需用户提供格式 |
+| **B4 语音通话** | ✅ 已做（第 290 轮，`9410fb5`）：`⋯ → 语音通话` 点按说话 → 流式按句朗读 → 可打断。**没做**全双工常听 / 回声消除 / 后台音频会话；真机听感待验 | 剩余部分需真机 + 大工程 |
+| **B10 MCP 设置** | ✅ 已做（第 289 轮，`9410fb5`）：Streamable HTTP、JSON/SSE 响应、工具进 `AgentToolHost`、令牌存钥匙串、缓存 `mcp.tools.<id>`。**没做**旧版 HTTP+SSE 传输 / OAuth / Android 配置格式适配层 | 有 Android 格式后只需改解码器 |
 | **C2 桌面小组件** | 需要 App Group（免费签名不支持） | 用户已说不管 |
 | **C5 分享扩展** | 同上 | 用户已说不管 |
 | **C6 iCloud 备份** | 需要付费 entitlement | 用户已说不管 |
 
 > B5 群聊、B11 自动化已完成。E6 标 `[-]`（不适用）。
 > 「B11 自动化」的诚实边界：iOS 不能后台常驻，只能「打开 App 时补发」，设置页与标注都写清了。
+> MCP 与语音通话**都没有改引擎**（`AgentStreamSink` / `PromptOrchestratorOptions` 原样）。
 
 ---
 
@@ -159,6 +161,8 @@ Aru 研究材料在 `/Users/coldbreeze/Dev/Aru-study/`（2.6GB）。
 | 群列表 / 建群 | `ios/YuNian/Views/GroupListView.swift` |
 | Agent 会话 | `ios/YuNian/Agent/ChatSession.swift`（`conversationType` / `speakerId` / `personaId`） |
 | 工具宿主 | `ios/YuNian/Agent/AgentHost.swift`（`AgentToolHostImpl`）、`AgentToolCatalog.swift` |
+| MCP 设置 | `ios/YuNian/Agent/MCPServer.swift`（配置/存储）、`MCPClient.swift`（JSON-RPC/SSE）、`MCPToolBridge.swift`（工具桥接）、`ios/YuNian/Views/MCPListView.swift` |
+| 语音通话 | `ios/YuNian/Views/VoiceCallView.swift`、`VoiceCallController.swift`（切句/朗读队列/打断）；入口在 `ChatView` 顶栏 `⋯` |
 | Rust 引擎入口 | `agent-native/src/agent.rs` |
 | 提示词组装 | `agent-native/src/prompt_orchestrator.rs` |
 | 主题 token | `ios/YuNian/Theme/YNTheme.swift`；共享组件 `YNPage.swift`；页头 `YNPageHeader.swift` |
@@ -209,6 +213,9 @@ Aru 研究材料在 `/Users/coldbreeze/Dev/Aru-study/`（2.6GB）。
 - **`.sheet` 里 `.toolbar` 的闭包可能不触发**：把提交逻辑放到 sheet 内部，用回调通知父视图
 - **抽屉打开时要同时隐藏导航栏和标签栏**：`.toolbar(.hidden, for: .navigationBar)` 与 `.tabBar` 都要
 - **`List` 会回收行**：导航栏锚点这类状态不能放行内，要放页级（`YNNavAnchorState`）
+- **Swift 里 `"\r\n"` 是一个 Character**：按 `"\n"` split 拆不开 CRLF（MCP 的 SSE 解析踩过，先归一化行尾）
+- **变量别叫 `runtime`**：`verify_generated_api_usage.py` 会把 `runtime.xxx` 当成对 UniFFI `AgentRuntime` 的调用而报「未声明成员」（MCPToolBridge 里改叫 `mcpRuntime`）
+- **语音通话与聊天页共用 `ChatSession`**：通话期间必须 `ChatViewModel.setVoiceCallActive(true)` 压住自动朗读，否则同一句会读两遍
 - **Live Activity 的 extension 在 Debug 下必须关 `ENABLE_DEBUG_DYLIB`**：否则 chronod 拉不起来
 - **WidgetKit extension 必须有自己图标**，否则系统静默杀进程
 
