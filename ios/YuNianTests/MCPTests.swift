@@ -1,4 +1,5 @@
 import XCTest
+import CryptoKit
 
 /// MCP 设置（第 289 轮，BACKLOG B10）。
 ///
@@ -315,8 +316,8 @@ final class MCPTests: XCTestCase {
         let mock = MockTransport()
         let client = MCPClient(transport: mock.send)
         let server = MCPServerConfig(id: "s1", name: "Demo", url: "https://mcp.example/mcp")
-        let result = try await MCPToolBridge.probe(server: server, token: "t", client: client)
-        XCTAssertEqual(result.tools.map(\.name), ["search", "fetch"])
+        let tools = try await MCPToolBridge.probe(server: server, token: "t", client: client)
+        XCTAssertEqual(tools.map(\.name), ["search", "fetch"])
     }
 
     // MARK: - 工具名与目录装配
@@ -393,4 +394,281 @@ final class MCPTests: XCTestCase {
         XCTAssertFalse(AgentToolCatalog.gatedDefinitions(hidden).contains { $0.name == "mcp__demo__search" },
                        "隐藏 mcp 工具集后，MCP 工具必须整个消失")
     }
+    // MARK: - 旧版 HTTP+SSE 传输（第 291 轮）
+
+    /// 脚本化的旧版 SSE 服务端：GET 行流先发 endpoint 事件；POST 一律 202，
+    /// 真正的 JSON-RPC 响应由 `lines` 那条长连接异步送回（按 id 配对）。
+    private final class LegacyMockServer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: AsyncThrowingStream<String, Error>.Continuation?
+        private var log: [(url: String, body: [String: Any], auth: String?)] = []
+
+        func lines(_ request: URLRequest) async throws -> AsyncThrowingStream<String, Error> {
+            let (stream, cont) = AsyncThrowingStream<String, Error>.makeStream()
+            lock.lock(); continuation = cont; lock.unlock()
+            cont.yield("event: endpoint")
+            cont.yield("data: /messages?sessionId=legacy-1")
+            cont.yield("")
+            return stream
+        }
+
+        func post(_ request: URLRequest) async throws -> (Data, URLResponse) {
+            let raw = request.httpBody ?? Data()
+            let obj = (try? JSONSerialization.jsonObject(with: raw) as? [String: Any]) ?? [:]
+            lock.lock()
+            log.append((request.url?.absoluteString ?? "", obj, request.value(forHTTPHeaderField: "Authorization")))
+            let cont = continuation
+            lock.unlock()
+
+            let method = obj["method"] as? String ?? ""
+            if let id = obj["id"] as? Int {
+                let response: [String: Any]
+                switch method {
+                case "initialize":
+                    response = ["jsonrpc": "2.0", "id": id,
+                                "result": ["protocolVersion": "2024-11-05", "capabilities": [:] as [String: Any]]]
+                case "tools/list":
+                    response = ["jsonrpc": "2.0", "id": id,
+                                "result": ["tools": [
+                                    ["name": "echo", "description": "d", "inputSchema": ["type": "object"]],
+                                    ["name": "f", "description": "", "inputSchema": [:] as [String: Any]],
+                                ]]]
+                case "tools/call":
+                    let params = obj["params"] as? [String: Any]
+                    if params?["name"] as? String == "fail" {
+                        response = ["jsonrpc": "2.0", "id": id,
+                                    "error": ["code": -32000, "message": "工具炸了"]]
+                    } else {
+                        response = ["jsonrpc": "2.0", "id": id,
+                                    "result": ["content": [["type": "text", "text": "旧版结果"]]]]
+                    }
+                default:
+                    response = ["jsonrpc": "2.0", "id": id,
+                                "error": ["code": -32601, "message": "nope"]]
+                }
+                let data = try! JSONSerialization.data(withJSONObject: response)
+                let text = String(data: data, encoding: .utf8)!
+                Task {
+                    try? await Task.sleep(nanoseconds: 5_000_000)
+                    cont?.yield("event: message")
+                    cont?.yield("data: \(text)")
+                    cont?.yield("")
+                }
+            }
+            let response = HTTPURLResponse(url: request.url!, statusCode: 202,
+                                           httpVersion: "HTTP/1.1", headerFields: [:])!
+            return (Data(), response)
+        }
+
+        var recorded: [(url: String, body: [String: Any], auth: String?)] {
+            lock.lock(); defer { lock.unlock() }
+            return log
+        }
+    }
+
+    func testLegacyParseEventAndEndpointResolution() {
+        let event = MCPLegacySSE.parseEvent(event: nil, dataLines: ["a", "b"])
+        XCTAssertEqual(event?.event, "message")
+        XCTAssertEqual(event?.data, "a\nb")
+        XCTAssertNil(MCPLegacySSE.parseEvent(event: "x", dataLines: []))
+
+        let base = URL(string: "https://legacy.example/mcp")!
+        XCTAssertEqual(MCPLegacySSE.resolveEndpoint("/messages?sessionId=x", relativeTo: base)?.absoluteString,
+                       "https://legacy.example/messages?sessionId=x")
+        XCTAssertEqual(MCPLegacySSE.resolveEndpoint("https://other.example/msg", relativeTo: base)?.absoluteString,
+                       "https://other.example/msg")
+        XCTAssertNil(MCPLegacySSE.resolveEndpoint("   ", relativeTo: base))
+    }
+
+    func testLegacySSEHandshakeListCallAndError() async throws {
+        let mock = LegacyMockServer()
+        let url = URL(string: "https://legacy.example/mcp")!
+        let conn = try await MCPLegacyConnection.connectAndInitialize(
+            serverURL: url, token: "legacy-tok", post: mock.post, lines: mock.lines
+        )
+        let tools = try await conn.listTools()
+        XCTAssertEqual(tools.map(\.name), ["echo", "f"])
+        let result = try await conn.callTool(name: "echo", argumentsJson: #"{"text":"hi"}"#)
+        XCTAssertEqual(result, "旧版结果")
+
+        do {
+            _ = try await conn.callTool(name: "fail", argumentsJson: "{}")
+            XCTFail("应当抛错")
+        } catch let error as MCPError {
+            XCTAssertEqual(error, .jsonRPC(code: -32000, message: "工具炸了"))
+        }
+        conn.close()
+        XCTAssertTrue(conn.isClosed)
+
+        let recorded = mock.recorded
+        XCTAssertEqual(recorded.map { $0.body["method"] as? String ?? "" },
+                       ["initialize", "notifications/initialized", "tools/list", "tools/call", "tools/call"])
+        XCTAssertTrue(recorded.allSatisfy { $0.url == "https://legacy.example/messages?sessionId=legacy-1" },
+                      "所有 JSON-RPC 请求都必须 POST 到 endpoint 事件给出的 URI")
+        XCTAssertEqual(recorded[0].auth, "Bearer legacy-tok")
+        XCTAssertNil(recorded[1].body["id"], "notifications/initialized 不能带 id")
+    }
+
+    // MARK: - Android / 标准配置格式适配层（第 291 轮）
+
+    func testAdapterDecodesClaudeStyleAndSkipsStdio() {
+        let json = #"""
+        {"mcpServers": {
+          "github": {"url": "https://gh.example/mcp", "headers": {"Authorization": "Bearer ghp_x"}},
+          "legacy": {"url": "https://old.example/sse", "transport": "sse", "disabled": true},
+          "local": {"command": "npx", "args": ["-y", "server"]}
+        }}
+        """#
+        guard let result = MCPConfigAdapter.decode(Data(json.utf8)) else {
+            return XCTFail("应能解码标准 mcpServers 形状")
+        }
+        XCTAssertEqual(result.servers.map(\.name), ["github", "legacy"])
+        XCTAssertEqual(result.servers[0].transport, MCPServerConfig.httpTransport)
+        XCTAssertEqual(result.servers[1].transport, MCPServerConfig.sseTransport)
+        XCTAssertEqual(result.servers[1].enabled, false)
+        XCTAssertEqual(result.tokens.values.first, "ghp_x")
+        XCTAssertEqual(result.skipped, ["local"], "stdio（command）条目要如实跳过")
+    }
+
+    func testAdapterDecodesOwnArrayAndMergesIntoStore() throws {
+        let json = #"[{"id":"a1","name":"Alpha","url":"https://a.example/mcp","transport":"http","enabled":true}]"#
+        let result = try MCPServerStore.importJSON(json, into: repo)
+        XCTAssertEqual(result.servers.map(\.id), ["a1"])
+        XCTAssertEqual(MCPServerStore.servers(from: repo).map(\.name), ["Alpha"])
+
+        // 标准形状直接写入存储时，读取路径也走适配层
+        try repo.setMetaValue(#"{"mcpServers":{"Beta":{"url":"https://b.example/mcp"}}}"#, forKey: MCPServerStore.serversKey)
+        XCTAssertEqual(MCPServerStore.servers(from: repo).map(\.name), ["Beta"])
+    }
+
+    // MARK: - OAuth（第 291 轮）
+
+    func testPKCEAndStateGeneration() {
+        let pkce = MCPOAuth.makePKCE()
+        XCTAssertGreaterThanOrEqual(pkce.verifier.count, 43)
+        XCTAssertFalse(pkce.challenge.contains("="), "挑战值不能带 base64 padding")
+        XCTAssertFalse(pkce.challenge.contains("+"))
+        let expected = MCPOAuth.base64URL(Data(SHA256.hash(data: Data(pkce.verifier.utf8))))
+        XCTAssertEqual(pkce.challenge, expected, "challenge 必须是 verifier 的 SHA256 base64url")
+        XCTAssertNotEqual(MCPOAuth.randomState(), MCPOAuth.randomState())
+    }
+
+    func testAuthorizationCodeParsing() throws {
+        let ok = URL(string: "yunian-mcp://oauth/callback?code=abc123&state=s1")!
+        XCTAssertEqual(try MCPOAuth.authorizationCode(from: ok, expectedState: "s1"), "abc123")
+        XCTAssertThrowsError(try MCPOAuth.authorizationCode(from: ok, expectedState: "other"))
+        let denied = URL(string: "yunian-mcp://oauth/callback?error=access_denied&error_description=nope")!
+        XCTAssertThrowsError(try MCPOAuth.authorizationCode(from: denied, expectedState: "s1"))
+        let noCode = URL(string: "yunian-mcp://oauth/callback?state=s1")!
+        XCTAssertThrowsError(try MCPOAuth.authorizationCode(from: noCode, expectedState: "s1"))
+    }
+
+    func testAuthorizationURLKeepsExistingQueryAndAddsPKCE() throws {
+        let base = URL(string: "https://auth.example/authorize?tenant=t1")!
+        let url = try XCTUnwrap(MCPOAuth.authorizationURL(
+            base: base, clientId: "cid", redirectURI: "yunian-mcp://oauth/callback",
+            codeChallenge: "chal", state: "st", scope: "mcp:tools"
+        ))
+        let items = MCPOAuth.parseQueryItems(url)
+        XCTAssertEqual(items["tenant"], "t1")
+        XCTAssertEqual(items["response_type"], "code")
+        XCTAssertEqual(items["client_id"], "cid")
+        XCTAssertEqual(items["code_challenge"], "chal")
+        XCTAssertEqual(items["code_challenge_method"], "S256")
+        XCTAssertEqual(items["state"], "st")
+        XCTAssertEqual(items["scope"], "mcp:tools")
+    }
+
+    func testMetadataParsingAndWellKnownCandidates() throws {
+        let resource = try XCTUnwrap(MCPOAuth.protectedResource(from: Data(#"{"resource":"https://a.example","authorization_servers":["https://auth.example"]}"#.utf8)))
+        XCTAssertEqual(resource.authorizationServers.map(\.absoluteString), ["https://auth.example"])
+
+        let meta = try XCTUnwrap(MCPOAuth.serverMetadata(from: Data(#"{"issuer":"https://auth.example","authorization_endpoint":"https://auth.example/authorize","token_endpoint":"https://auth.example/token","registration_endpoint":"https://auth.example/register"}"#.utf8)))
+        XCTAssertEqual(meta.tokenEndpoint.absoluteString, "https://auth.example/token")
+        XCTAssertEqual(meta.registrationEndpoint?.absoluteString, "https://auth.example/register")
+
+        let candidates = MCPOAuth.wellKnownCandidates(serverURL: URL(string: "https://a.example/mcp")!, name: "oauth-protected-resource")
+        XCTAssertEqual(candidates.map(\.absoluteString), [
+            "https://a.example/.well-known/oauth-protected-resource/mcp",
+            "https://a.example/.well-known/oauth-protected-resource",
+        ])
+    }
+
+    func testParseTokensAndRefresh() async throws {
+        let now: Int64 = 1_000
+        let tokens = try MCPOAuth.parseTokens(
+            from: Data(#"{"access_token":"at1","token_type":"Bearer","expires_in":3600,"refresh_token":"rt1"}"#.utf8),
+            clientId: "cid", tokenEndpoint: URL(string: "https://auth.example/token"), nowMs: now
+        )
+        XCTAssertEqual(tokens.accessToken, "at1")
+        XCTAssertEqual(tokens.expiresAtMs, now + 3_600_000)
+        XCTAssertTrue(tokens.hasRefresh)
+
+        var seenBody = ""
+        let transport: MCPClient.Transport = { request in
+            seenBody = String(data: request.httpBody ?? Data(), encoding: .utf8) ?? ""
+            let data = Data(#"{"access_token":"at2","token_type":"Bearer","expires_in":60}"#.utf8)
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Content-Type": "application/json"])!
+            return (data, response)
+        }
+        let refreshed = try await MCPOAuth.refresh(tokens: tokens, transport: transport)
+        XCTAssertEqual(refreshed.accessToken, "at2")
+        XCTAssertEqual(refreshed.refreshToken, "rt1", "响应没给新 refresh_token 要保留旧的")
+        XCTAssertTrue(seenBody.contains("grant_type=refresh_token"))
+        XCTAssertTrue(seenBody.contains("refresh_token=rt1"))
+        XCTAssertTrue(seenBody.contains("client_id=cid"))
+    }
+
+    @MainActor
+    private final class MockBrowser: MCPOAuthBrowserPresenting {
+        func authenticate(url: URL, callbackScheme: String) async throws -> URL {
+            let state = MCPOAuth.parseQueryItems(url)["state"] ?? ""
+            return URL(string: "yunian-mcp://oauth/callback?code=the-code&state=\(state)")!
+        }
+    }
+
+    @MainActor
+    func testFullOAuthLoginFlowWithMockServer() async throws {
+        let serverURL = URL(string: "https://mcp.example/mcp")!
+        let transport: MCPClient.Transport = { request in
+            let url = request.url!.absoluteString
+            var payload: [String: Any] = [:]
+            switch (request.httpMethod ?? "GET", url) {
+            case ("GET", "https://mcp.example/.well-known/oauth-protected-resource/mcp"):
+                payload = ["resource": "https://mcp.example", "authorization_servers": ["https://auth.example"]]
+            case ("GET", "https://auth.example/.well-known/oauth-authorization-server"):
+                payload = ["issuer": "https://auth.example",
+                           "authorization_endpoint": "https://auth.example/authorize",
+                           "token_endpoint": "https://auth.example/token",
+                           "registration_endpoint": "https://auth.example/register"]
+            case ("POST", "https://auth.example/register"):
+                payload = ["client_id": "dyn-client"]
+            case ("POST", "https://auth.example/token"):
+                let body = String(data: request.httpBody ?? Data(), encoding: .utf8) ?? ""
+                let ok = body.contains("code=the-code") && body.contains("client_id=dyn-client")
+                    && body.contains("grant_type=authorization_code") && body.contains("code_verifier=")
+                payload = ok ? ["access_token": "at-final", "refresh_token": "rt-final", "expires_in": 3600, "token_type": "Bearer"]
+                             : ["error": "invalid_request"]
+            default:
+                payload = ["error": "not_found", "path": url]
+            }
+            let data = try! JSONSerialization.data(withJSONObject: payload)
+            let status = payload["error"] == nil ? 200 : 400
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Content-Type": "application/json"])!
+            return (data, response)
+        }
+        let server = MCPServerConfig(id: "s-oauth", name: "OAuth Demo", url: serverURL.absoluteString)
+        var saved: MCPOAuth.Tokens?
+        let tokens = try await MCPOAuth.login(server: server, transport: transport, browser: MockBrowser()) { tokens, _ in
+            saved = tokens
+        }
+        XCTAssertEqual(tokens.accessToken, "at-final")
+        XCTAssertEqual(tokens.refreshToken, "rt-final")
+        XCTAssertEqual(tokens.clientId, "dyn-client")
+        XCTAssertEqual(tokens.tokenEndpoint, "https://auth.example/token")
+        XCTAssertEqual(saved?.accessToken, "at-final")
+    }
+
 }

@@ -74,4 +74,16 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertTrue(r.sentences.isEmpty)
         XCTAssertEqual(VoiceCallSpeech.remaining(after: r.consumed, of: "好的"), "好的")
     }
+    // MARK: - 全双工打断判定（第 291 轮）
+
+    func testShouldBargeInRules() {
+        XCTAssertTrue(VoiceCallSpeech.shouldBargeIn(isMonitoring: true, phase: .speaking, transcript: "等一下"))
+        XCTAssertTrue(VoiceCallSpeech.shouldBargeIn(isMonitoring: true, phase: .thinking, transcript: "嗯"))
+        XCTAssertFalse(VoiceCallSpeech.shouldBargeIn(isMonitoring: false, phase: .speaking, transcript: "等一下"),
+                       "没在常听时不能因为转写文字打断")
+        XCTAssertFalse(VoiceCallSpeech.shouldBargeIn(isMonitoring: true, phase: .listening, transcript: "等一下"))
+        XCTAssertFalse(VoiceCallSpeech.shouldBargeIn(isMonitoring: true, phase: .speaking, transcript: "   "))
+        XCTAssertFalse(VoiceCallSpeech.shouldBargeIn(isMonitoring: true, phase: .idle, transcript: "hi"))
+    }
+
 }

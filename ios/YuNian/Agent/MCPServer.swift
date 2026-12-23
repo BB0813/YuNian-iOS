@@ -24,6 +24,18 @@ struct MCPServerConfig: Codable, Equatable, Identifiable, Sendable {
     var enabled: Bool
 
     static let httpTransport = "http"
+    /// 旧版 HTTP+SSE（协议 2024-11-05）。
+    static let sseTransport = "sse"
+
+    static let knownTransports = [httpTransport, sseTransport]
+
+    static func transportTitle(_ raw: String) -> String {
+        raw == sseTransport ? "旧版 SSE" : "Streamable HTTP"
+    }
+
+    static func normalizeTransport(_ raw: String) -> String {
+        raw == sseTransport ? sseTransport : httpTransport
+    }
 
     init(id: String = UUID().uuidString,
          name: String,
@@ -96,12 +108,16 @@ enum MCPServerStore {
 
     // MARK: - 服务配置
 
+    /// 读配置。优先按自有数组解；解不了再交给 `MCPConfigAdapter` 宽容解码
+    /// （别的客户端 / 备份里导出来的标准形状），都认不得才当未配置。
     static func servers(from repo: ApiConfigRepository) -> [MCPServerConfig] {
         guard let raw = try? repo.metaValue(forKey: serversKey),
-              let data = raw.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode([MCPServerConfig].self, from: data)
+              let data = raw.data(using: .utf8)
         else { return [] }
-        return decoded
+        if let decoded = try? JSONDecoder().decode([MCPServerConfig].self, from: data) {
+            return decoded
+        }
+        return MCPConfigAdapter.decode(data)?.servers ?? []
     }
 
     static func save(_ servers: [MCPServerConfig], to repo: ApiConfigRepository) throws {
@@ -158,9 +174,37 @@ enum MCPServerStore {
         }
     }
 
-    /// 删除服务时的清理：令牌 + 工具缓存（配置由调用方从数组里移除）。
+    /// 删除服务时的清理：静态令牌 + OAuth 令牌 + 工具缓存（配置由调用方从数组里移除）。
     static func purge(serverId: String, from repo: ApiConfigRepository) {
         _ = KeychainStore.remove(tokenKey(serverId: serverId))
+        MCPOAuthStore.clear(serverId: serverId)
         removeCachedTools(serverId: serverId, from: repo)
+    }
+
+    // MARK: - 外部配置导入（适配层）
+
+    /// 导入一段外部 MCP 配置 JSON（标准 `mcpServers` 形状 / 自有数组），
+    /// 按 id 或名字合并进现有配置；`headers.Authorization` 里的 Bearer 令牌进钥匙串。
+    @discardableResult
+    static func importJSON(_ raw: String, into repo: ApiConfigRepository) throws -> MCPConfigAdapter.Result {
+        guard let data = raw.data(using: .utf8), let decoded = MCPConfigAdapter.decode(data) else {
+            throw MCPError.invalidResponse("不是可识别的 MCP 配置 JSON")
+        }
+        var existing = servers(from: repo)
+        for server in decoded.servers {
+            if let index = existing.firstIndex(where: {
+                $0.id == server.id
+                    || $0.name.caseInsensitiveCompare(server.name) == .orderedSame
+            }) {
+                existing[index] = server
+            } else {
+                existing.append(server)
+            }
+            if let token = decoded.tokens[server.id] {
+                try? setToken(token, for: server.id)
+            }
+        }
+        try save(existing, to: repo)
+        return decoded
     }
 }

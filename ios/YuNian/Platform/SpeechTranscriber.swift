@@ -51,12 +51,22 @@ final class SpeechTranscriber: NSObject, ObservableObject {
     /// 与 `VoiceRecorder` 的同类处理对称：记下意图，等 `start()` 走到就绪点时立刻收尾。
     private var stopRequestedWhileStarting = false
 
+    /// 是否处于「语音通话」模式（第 291 轮）。
+    ///
+    /// 区别：通话要用 `.playAndRecord` + `.voiceChat` 并启用输入端的语音处理（AEC），
+    /// 这样播放 TTS 时麦克风不会被自己的声音灌满；停引擎时也不主动关闭音频会话
+    /// （会话由 `VoiceCallController` 在挂断时统一关闭）。
+    private var callModeActive = false
+
     /// 开始听。已在进行中时是幂等的。
-    func start(locale: Locale = .current) async {
+    ///
+    /// - Parameter callMode: 语音通话说 true（播放与收音并存 + 回声消除）；普通语音输入保持 false。
+    func start(locale: Locale = .current, callMode: Bool = false) async {
         guard state == .idle || isUnavailable else { return }
         state = .requesting
         transcript = ""
         stopRequestedWhileStarting = false
+        callModeActive = callMode
 
         // 1. 权限（麦克风 + 语音识别）
         guard await requestPermissions() else {
@@ -71,10 +81,17 @@ final class SpeechTranscriber: NSObject, ObservableObject {
         }
         self.recognizer = recognizer
 
-        // 3. 音频会话：`.record` + `duckOthers`，让正在播放的语音消息让路
+        // 3. 音频会话：
+        //    普通语音输入 `.record` + `duckOthers`（让播放中的语音消息让路）；
+        //    语音通话 `.playAndRecord` + `.voiceChat`（降噪 + 回声消除，边播边收）。
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
+            if callMode {
+                try session.setCategory(.playAndRecord, mode: .voiceChat,
+                                        options: [.defaultToSpeaker, .allowBluetooth])
+            } else {
+                try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
+            }
             try session.setActive(true, options: .notifyOthersOnDeactivation)
         } catch {
             state = .unavailable("无法启用麦克风：\(error.localizedDescription)")
@@ -92,6 +109,14 @@ final class SpeechTranscriber: NSObject, ObservableObject {
 
         // 5. 音频输入
         let input = engine.inputNode
+        if callMode && !input.isVoiceProcessingEnabled {
+            // 输入端的语音处理（AEC / 降噪）。失败不致命：仍能听，只是可能收到自己的播报。
+            do {
+                try input.setVoiceProcessingEnabled(true)
+            } catch {
+                log.notice("voice processing unavailable: \(error.localizedDescription, privacy: .public)")
+            }
+        }
         let format = input.outputFormat(forBus: 0)
         // ⚠️ 采样率为 0 时 installTap 会崩（模拟器/无麦克风设备会这样）
         guard format.sampleRate > 0 else {
@@ -188,8 +213,11 @@ final class SpeechTranscriber: NSObject, ObservableObject {
         request = nil
         task = nil
         level = 0
-        // 不 deactivate session 会让后续播放语音消息音量变小
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        // 不 deactivate session 会让后续播放语音消息音量变小。
+        // 通话模式不在这里关会话 —— 通话期间要一直保持 .playAndRecord，挂断时由控制器关闭。
+        if !callModeActive {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     /// 从 PCM buffer 估算音量（给波形用）。

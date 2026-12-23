@@ -59,6 +59,14 @@ struct MCPListView: View {
                 } label: {
                     Label("添加 MCP 服务", systemImage: "plus")
                 }
+                NavigationLink {
+                    MCPImportView {
+                        reload()
+                        Task { await refresh() }
+                    }
+                } label: {
+                    Label("从 JSON 导入", systemImage: "square.and.arrow.down")
+                }
             }
 
             if isRefreshing {
@@ -73,7 +81,7 @@ struct MCPListView: View {
             }
 
             Section {
-                Text("当前只支持 Streamable HTTP（MCP 2025-03-26）。旧版 HTTP+SSE 与 OAuth 登录暂未支持；访问令牌保存在钥匙串，不写入数据库。")
+                Text("支持 Streamable HTTP（MCP 2025-03-26）与旧版 HTTP+SSE（2024-11-05）。认证可用手填令牌或 OAuth 登录；令牌与授权信息只保存在钥匙串，不写入数据库。")
                     .font(.caption)
                     .foregroundStyle(c.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -187,6 +195,7 @@ struct MCPServerEditView: View {
 
     @State private var name: String
     @State private var url: String
+    @State private var transport: String
     @State private var token: String = ""
     @State private var enabled: Bool
     @State private var hasExistingToken = false
@@ -195,13 +204,20 @@ struct MCPServerEditView: View {
     @State private var probedTools: [MCPToolDescriptor] = []
     @State private var notice: String?
     @State private var noticeIsWarning = false
+    /// 新服务的 id 在打开编辑页时就定好 —— 「先 OAuth 登录、再保存」时令牌槽位与配置 id 一致。
+    @State private var draftId: String
+    @State private var hasOAuth = false
+    @State private var oauthBusy = false
+    @State private var oauthMessage: String?
 
     init(server: MCPServerConfig?, onFinished: @escaping () -> Void = {}) {
         self.existing = server
         self.onFinished = onFinished
         _name = State(initialValue: server?.name ?? "")
         _url = State(initialValue: server?.url ?? "")
+        _transport = State(initialValue: MCPServerConfig.normalizeTransport(server?.transport ?? MCPServerConfig.httpTransport))
         _enabled = State(initialValue: server?.enabled ?? true)
+        _draftId = State(initialValue: server?.id ?? UUID().uuidString)
     }
 
     var body: some View {
@@ -229,13 +245,62 @@ struct MCPServerEditView: View {
             }
 
             Section {
+                Picker("传输方式", selection: $transport) {
+                    Text("Streamable HTTP").tag(MCPServerConfig.httpTransport)
+                    Text("旧版 SSE（2024-11-05）").tag(MCPServerConfig.sseTransport)
+                }
+            } header: {
+                Text("传输方式")
+            } footer: {
+                Text("优先选 Streamable HTTP（MCP 2025-03-26）。只有明确写了「HTTP+SSE / sse」的旧服务才选旧版 SSE —— 它会保持一条长连接。")
+            }
+
+            Section {
                 SecureField(hasExistingToken ? "已保存（留空保持不变）" : "访问令牌（可选）", text: $token)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             } header: {
                 Text("认证")
             } footer: {
-                Text("以 `Authorization: Bearer <令牌>` 发送。令牌保存在本机钥匙串，不写入数据库、不进备份。")
+                Text("以 `Authorization: Bearer <令牌>` 发送。令牌保存在本机钥匙串，不写入数据库、不进备份。手填令牌优先于 OAuth 登录。")
+            }
+
+            Section {
+                Button {
+                    Task { await runOAuthLogin() }
+                } label: {
+                    HStack(spacing: YNTheme.Space.sm) {
+                        if oauthBusy {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "person.badge.key")
+                        }
+                        Text(oauthBusy ? "正在等待授权…" : (hasOAuth ? "重新进行 OAuth 登录" : "OAuth 登录"))
+                    }
+                }
+                .disabled(oauthBusy || probe == .testing)
+
+                if hasOAuth {
+                    Button(role: .destructive) {
+                        MCPOAuthStore.clear(serverId: draftId)
+                        hasOAuth = false
+                        oauthMessage = nil
+                        if existing != nil { environment.refreshMCPTools() }
+                    } label: {
+                        Label("退出 OAuth 登录", systemImage: "rectangle.portrait.and.arrow.right")
+                    }
+                }
+            } header: {
+                Text("OAuth 登录（可选）")
+            } footer: {
+                if let oauthMessage, !oauthMessage.isEmpty {
+                    Text(oauthMessage)
+                } else if hasOAuth {
+                    Text(MCPOAuthStore.summary(serverId: draftId) ?? "已授权")
+                        .foregroundStyle(c.success)
+                } else {
+                    Text("需要 OAuth 的 MCP 服务：点「OAuth 登录」走系统授权页（动态注册 + PKCE）。令牌只存本机钥匙串；服务端必须支持动态客户端注册。")
+                }
             }
 
             Section {
@@ -314,10 +379,12 @@ struct MCPServerEditView: View {
             if let existing {
                 hasExistingToken = !MCPServerStore.token(for: existing.id).isEmpty
             }
+            hasOAuth = MCPOAuthStore.hasTokens(serverId: draftId)
         }
         .onChange(of: name) { _, _ in resetProbe() }
         .onChange(of: url) { _, _ in resetProbe() }
         .onChange(of: token) { _, _ in resetProbe() }
+        .onChange(of: transport) { _, _ in resetProbe() }
     }
 
     @ViewBuilder
@@ -343,11 +410,15 @@ struct MCPServerEditView: View {
         }
     }
 
-    private func effectiveToken() -> String {
+    private func effectiveToken() async -> String {
         let typed = token.trimmingCharacters(in: .whitespacesAndNewlines)
         if !typed.isEmpty { return typed }
-        if let existing { return MCPServerStore.token(for: existing.id) }
-        return ""
+        if let existing {
+            let stored = MCPServerStore.token(for: existing.id)
+            if !stored.isEmpty { return stored }
+        }
+        // 静态令牌为空时看 OAuth（draftId 就是已保存 / 刚登录的槽位）。
+        return await MCPOAuth.accessToken(serverId: draftId)
     }
 
     private func candidate() -> MCPServerConfig? {
@@ -357,10 +428,10 @@ struct MCPServerEditView: View {
             return nil
         }
         return MCPServerConfig(
-            id: existing?.id ?? UUID().uuidString,
+            id: draftId,
             name: MCPServerValidation.cleanName(name),
             url: MCPServerValidation.cleanURL(url),
-            transport: MCPServerConfig.httpTransport,
+            transport: MCPServerConfig.normalizeTransport(transport),
             enabled: enabled
         )
     }
@@ -378,11 +449,38 @@ struct MCPServerEditView: View {
         probe = .testing
         probedTools = []
         do {
-            let result = try await MCPToolBridge.probe(server: config, token: effectiveToken())
-            probedTools = result.tools
-            probe = .success(result.tools.count)
+            let tools = try await MCPToolBridge.probe(server: config, token: await effectiveToken())
+            probedTools = tools
+            probe = .success(tools.count)
         } catch {
             probe = .failed(MCPClient.describe(error))
+        }
+    }
+
+    @MainActor
+    private func runOAuthLogin() async {
+        notice = nil
+        noticeIsWarning = false
+        oauthMessage = nil
+        guard var config = candidate() else {
+            oauthMessage = notice
+            return
+        }
+        config.enabled = true
+        oauthBusy = true
+        defer { oauthBusy = false }
+        do {
+            let tokens = try await MCPOAuth.login(server: config)
+            hasOAuth = true
+            oauthMessage = "登录成功。"
+            // 登录后顺手测试连接，让用户立刻看到工具。
+            let tools = try await MCPToolBridge.probe(server: config, token: tokens.accessToken)
+            probedTools = tools
+            probe = .success(tools.count)
+        } catch let error as MCPError where error == .cancelled {
+            oauthMessage = "已取消登录。"
+        } catch {
+            oauthMessage = "登录失败：\(MCPClient.describe(error))"
         }
     }
 
@@ -424,5 +522,90 @@ struct MCPServerEditView: View {
         environment.refreshMCPTools()
         onFinished()
         dismiss()
+    }
+}
+
+/// 从 JSON 导入 MCP 配置（第 291 轮，B10 第二期 · 格式适配层）。
+///
+/// 接受标准 `mcpServers` 字典（Claude Desktop 风格）、`mcp_servers`、或本 App 的数组格式；
+/// 需要本地子进程（`command`）的 stdio 条目在 iOS 上无法运行，导入时会如实跳过。
+struct MCPImportView: View {
+
+    var onImported: () -> Void = {}
+
+    @EnvironmentObject private var environment: AppEnvironment
+    @Environment(\.colorScheme) private var scheme
+
+    @State private var text = ""
+    @State private var notice: String?
+    @State private var noticeIsWarning = false
+
+    var body: some View {
+        let c = YNTheme.palette(scheme)
+        List {
+            YNPageHeaderRow(
+                kicker: "MCP 服务",
+                title: "从 JSON 导入",
+                subtitle: "粘贴一份 MCP 配置 JSON；支持标准 mcpServers 形状与本 App 的数组格式。"
+            )
+
+            YNNoticeSection(text: notice, tint: noticeIsWarning ? c.warning : nil)
+
+            Section {
+                TextEditor(text: $text)
+                    .font(.footnote)
+                    .frame(minHeight: 200)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+            } header: {
+                Text("配置 JSON")
+            } footer: {
+                Text("""
+                例：{"mcpServers":{"github":{"url":"https://…/mcp","headers":{"Authorization":"Bearer …"}}}}
+                需要本地命令（command）的 stdio 条目会被跳过；Bearer 令牌会存进钥匙串。同名服务按名字合并覆盖。
+                """)
+            }
+
+            Section {
+                Button {
+                    importJSON()
+                } label: {
+                    Text("导入")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                }
+                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .ynPage(anchor: "从 JSON 导入")
+    }
+
+    private func importJSON() {
+        guard let repo = environment.apiConfigs else {
+            notice = "数据库未就绪，无法导入。"
+            noticeIsWarning = true
+            return
+        }
+        do {
+            let result = try MCPServerStore.importJSON(text, into: repo)
+            if result.servers.isEmpty {
+                notice = result.skipped.isEmpty
+                    ? "这段 JSON 里没有可导入的 MCP 服务。"
+                    : "没有可导入的 HTTP/SSE 服务；跳过了：\(result.skipped.joined(separator: "、"))"
+                noticeIsWarning = true
+                return
+            }
+            var message = "已导入 \(result.servers.count) 个服务。"
+            if !result.skipped.isEmpty {
+                message += "跳过 \(result.skipped.count) 个不支持的条目（\(result.skipped.joined(separator: "、"))）。"
+            }
+            notice = message
+            noticeIsWarning = false
+            environment.refreshMCPTools()
+            onImported()
+        } catch {
+            notice = "导入失败：\(MCPClient.describe(error))"
+            noticeIsWarning = true
+        }
     }
 }

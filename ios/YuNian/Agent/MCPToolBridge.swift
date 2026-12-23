@@ -2,10 +2,15 @@ import Foundation
 import os
 
 /// MCP 会话缓存 + 客户端（`@unchecked Sendable`：锁保护，可被 Rust 回合线程的同步回调与主线程共用）。
+///
+/// 两种传输的会话分开存：
+/// - Streamable HTTP：`MCPClient.Session`（Mcp-Session-Id + 协商版本），无状态，不占连接；
+/// - 旧版 HTTP+SSE：`MCPLegacyConnection`（一条长连接），替换 / 清除时必须 `close()`。
 final class MCPRuntime: @unchecked Sendable {
     let client: MCPClient
     private let lock = NSLock()
     private var sessions: [String: MCPClient.Session] = [:]
+    private var legacyConnections: [String: MCPLegacyConnection] = [:]
 
     init(client: MCPClient = MCPClient()) {
         self.client = client
@@ -24,6 +29,33 @@ final class MCPRuntime: @unchecked Sendable {
             sessions.removeValue(forKey: serverId)
         }
     }
+
+    func legacyConnection(for serverId: String) -> MCPLegacyConnection? {
+        lock.lock(); defer { lock.unlock() }
+        return legacyConnections[serverId]
+    }
+
+    /// 存一条旧版连接；若替换了旧的，把旧的关掉（避免长连接泄漏）。
+    func setLegacyConnection(_ connection: MCPLegacyConnection?, for serverId: String) {
+        lock.lock()
+        let old = legacyConnections[serverId]
+        if let connection {
+            legacyConnections[serverId] = connection
+        } else {
+            legacyConnections.removeValue(forKey: serverId)
+        }
+        lock.unlock()
+        if let old, old !== connection { old.close() }
+    }
+
+    /// 清掉某个服务的两种会话（刷新 / 失败重连 / 删除时调用）。
+    func clear(serverId: String) {
+        lock.lock()
+        sessions.removeValue(forKey: serverId)
+        let old = legacyConnections.removeValue(forKey: serverId)
+        lock.unlock()
+        old?.close()
+    }
 }
 
 /// 同步回调的结果盒（`AgentToolHostImpl.Handler` 是同步的，而 MCP 调用是异步的）。
@@ -41,12 +73,12 @@ private final class MCPResultBox: @unchecked Sendable {
     }
 }
 
-/// 把 MCP 工具桥接进 `AgentToolHost` 与 `AgentToolCatalog`（第 289 轮，BACKLOG B10）。
+/// 把 MCP 工具桥接进 `AgentToolHost` 与 `AgentToolCatalog`（第 289 轮；第 291 轮补旧版 SSE 与 OAuth）。
 ///
 /// ## 数据流
 /// 1. `sync(host:repository:)`（主线程）：读配置 + 工具缓存 → 生成 `ToolDefinition` →
 ///    `AgentToolCatalog.setExtraDefinitions(...)`，并把每个工具的处理器注册进 `AgentToolHostImpl`。
-/// 2. `refreshAll(host:repository:)`（异步）：对每个启用的服务 `initialize` → `tools/list`，
+/// 2. `refreshAll(host:repository:)`（异步）：对每个启用的服务按 `transport` 握手并 `tools/list`，
 ///    写回缓存后重新 `sync`。失败保留旧缓存，只记日志。
 /// 3. 回合里模型调用 `mcp__<server>__<tool>` → `AgentToolHostImpl.execute` →
 ///    同步处理器 → 后台 Task 调 `tools/call` → 信号量等结果 → 返回文本。
@@ -55,6 +87,10 @@ private final class MCPResultBox: @unchecked Sendable {
 /// Rust 在**回合执行线程**上同步回调宿主；如果 MCP 服务端卡死而这里无限等，
 /// 整个回合（包括「停止」按钮想收尾的那条路径）都会挂住。所以调用有
 /// `callTimeout`（请求级）+ 一层信号量兜底。
+///
+/// ## 认证
+/// 每次发起调用前经 `MCPOAuth.accessToken` 解析：手填的静态令牌优先，其次 OAuth 令牌
+/// （快过期会先刷新）。Streamable HTTP 若收到 401 会强制刷新一次再试。
 ///
 /// ## 工具名
 /// `mcp__<server>__<tool>`，统一小写并把非 `[a-z0-9]` 的字符折成 `_`，限长 64；
@@ -171,18 +207,28 @@ enum MCPToolBridge {
     @MainActor
     static func refreshAll(host: AgentToolHostImpl, repository: ApiConfigRepository) async {
         let servers = MCPServerStore.servers(from: repository)
-        let client = mcpRuntime.client
         for server in servers where server.enabled {
             guard let url = URL(string: server.url) else { continue }
-            let endpoint = MCPClient.Endpoint(url: url, token: MCPServerStore.token(for: server.id))
+            mcpRuntime.clear(serverId: server.id)
+            let token = await MCPOAuth.accessToken(serverId: server.id)
             do {
-                let session = try await client.initialize(endpoint: endpoint)
-                let tools = try await client.listTools(endpoint: endpoint, session: session)
+                let tools: [MCPToolDescriptor]
+                if server.transport == MCPServerConfig.sseTransport {
+                    let connection = try await MCPLegacyConnection.connectAndInitialize(
+                        serverURL: url, token: token
+                    )
+                    tools = try await connection.listTools()
+                    mcpRuntime.setLegacyConnection(connection, for: server.id)
+                } else {
+                    let endpoint = MCPClient.Endpoint(url: url, token: token)
+                    let session = try await mcpRuntime.client.initialize(endpoint: endpoint)
+                    tools = try await mcpRuntime.client.listTools(endpoint: endpoint, session: session)
+                    mcpRuntime.setSession(session, for: server.id)
+                }
                 try? MCPServerStore.saveCachedTools(tools, serverId: server.id, to: repository)
-                mcpRuntime.setSession(session, for: server.id)
                 log.info("MCP 服务 \(server.name, privacy: .public) 刷新成功：\(tools.count) 个工具")
             } catch {
-                mcpRuntime.setSession(nil, for: server.id)
+                mcpRuntime.clear(serverId: server.id)
                 log.warning("刷新 MCP 服务 \(server.name, privacy: .public) 失败：\(MCPClient.describe(error), privacy: .public)")
             }
         }
@@ -192,13 +238,21 @@ enum MCPToolBridge {
     /// 「测试连接」（编辑页）：只握手 + 列工具，不写缓存、不注册工具。
     static func probe(server: MCPServerConfig,
                       token: String,
-                      client: MCPClient? = nil) async throws -> (session: MCPClient.Session, tools: [MCPToolDescriptor]) {
+                      client: MCPClient? = nil,
+                      legacyPost: @escaping MCPClient.Transport = { try await URLSession.shared.data(for: $0) },
+                      legacyLines: @escaping MCPLegacySSE.LineStreamFactory = MCPLegacySSE.defaultLineStream) async throws -> [MCPToolDescriptor] {
         guard let url = URL(string: server.url) else { throw MCPError.invalidURL }
+        if server.transport == MCPServerConfig.sseTransport {
+            let connection = try await MCPLegacyConnection.connectAndInitialize(
+                serverURL: url, token: token, post: legacyPost, lines: legacyLines
+            )
+            defer { connection.close() }
+            return try await connection.listTools()
+        }
         let endpoint = MCPClient.Endpoint(url: url, token: token)
         let active = client ?? mcpRuntime.client
         let session = try await active.initialize(endpoint: endpoint)
-        let tools = try await active.listTools(endpoint: endpoint, session: session)
-        return (session, tools)
+        return try await active.listTools(endpoint: endpoint, session: session)
     }
 
     @MainActor
@@ -210,11 +264,10 @@ enum MCPToolBridge {
             host.unregister(name)
         }
         for entry in entries {
-            let token = MCPServerStore.token(for: entry.server.id)
             let server = entry.server
             let originalName = entry.tool.name
             host.register(entry.fullName) { argsJson, _ in
-                execute(server: server, token: token, toolName: originalName, argumentsJson: argsJson)
+                execute(server: server, toolName: originalName, argumentsJson: argsJson)
             }
         }
         registeredNames = entries.map(\.fullName)
@@ -227,46 +280,26 @@ enum MCPToolBridge {
     // MARK: - 同步执行（Rust 回合线程回调）
 
     private static func execute(server: MCPServerConfig,
-                                token: String,
                                 toolName: String,
                                 argumentsJson: String) -> String {
         guard let url = URL(string: server.url) else {
             return MCPClient.errorJSON("服务地址无效")
         }
-        let endpoint = MCPClient.Endpoint(url: url, token: token)
         let mcpRuntime = self.mcpRuntime
         let semaphore = DispatchSemaphore(value: 0)
         let box = MCPResultBox()
 
         Task.detached(priority: .userInitiated) {
             do {
-                var session = mcpRuntime.session(for: server.id)
-                if session == nil {
-                    let fresh = try await mcpRuntime.client.initialize(endpoint: endpoint)
-                    mcpRuntime.setSession(fresh, for: server.id)
-                    session = fresh
+                let text: String
+                if server.transport == MCPServerConfig.sseTransport {
+                    text = try await callLegacy(server: server, url: url, toolName: toolName,
+                                                argumentsJson: argumentsJson, mcpRuntime: mcpRuntime)
+                } else {
+                    text = try await callStreamable(server: server, url: url, toolName: toolName,
+                                                    argumentsJson: argumentsJson, mcpRuntime: mcpRuntime)
                 }
-                do {
-                    let text = try await mcpRuntime.client.callTool(
-                        endpoint: endpoint, session: session!,
-                        name: toolName, argumentsJson: argumentsJson
-                    )
-                    box.set(.success(text))
-                } catch let error as MCPError {
-                    // 规范：会话过期时服务端回 404；重新握手一次再试。
-                    if case .httpStatus(404, _) = error {
-                        mcpRuntime.setSession(nil, for: server.id)
-                        let fresh = try await mcpRuntime.client.initialize(endpoint: endpoint)
-                        mcpRuntime.setSession(fresh, for: server.id)
-                        let text = try await mcpRuntime.client.callTool(
-                            endpoint: endpoint, session: fresh,
-                            name: toolName, argumentsJson: argumentsJson
-                        )
-                        box.set(.success(text))
-                    } else {
-                        throw error
-                    }
-                }
+                box.set(.success(text))
             } catch {
                 box.set(.failure(error))
             }
@@ -275,7 +308,7 @@ enum MCPToolBridge {
 
         // 请求级超时（30s）之外再兜一层：重连 + 重试最多跨两次请求。
         if semaphore.wait(timeout: .now() + MCPClient.callTimeout + 20) == .timedOut {
-            mcpRuntime.setSession(nil, for: server.id)
+            mcpRuntime.clear(serverId: server.id)
             return MCPClient.errorJSON("MCP 工具调用超时")
         }
         switch box.get() {
@@ -285,6 +318,77 @@ enum MCPToolBridge {
             return MCPClient.errorJSON(MCPClient.describe(error))
         case .none:
             return MCPClient.errorJSON("MCP 工具没有返回结果")
+        }
+    }
+
+    /// Streamable HTTP 的一次工具调用（含 404 重握手、401 刷新令牌重试）。
+    private static func callStreamable(server: MCPServerConfig, url: URL, toolName: String,
+                                       argumentsJson: String,
+                                       mcpRuntime: MCPRuntime) async throws -> String {
+        let token = await MCPOAuth.accessToken(serverId: server.id)
+        let endpoint = MCPClient.Endpoint(url: url, token: token)
+        var session = mcpRuntime.session(for: server.id)
+        if session == nil {
+            let fresh = try await mcpRuntime.client.initialize(endpoint: endpoint)
+            mcpRuntime.setSession(fresh, for: server.id)
+            session = fresh
+        }
+        do {
+            return try await mcpRuntime.client.callTool(
+                endpoint: endpoint, session: session!, name: toolName, argumentsJson: argumentsJson
+            )
+        } catch let error as MCPError {
+            switch error {
+            case .httpStatus(404, _):
+                // 会话过期：重新握手一次再试。
+                mcpRuntime.setSession(nil, for: server.id)
+                let fresh = try await mcpRuntime.client.initialize(endpoint: endpoint)
+                mcpRuntime.setSession(fresh, for: server.id)
+                return try await mcpRuntime.client.callTool(
+                    endpoint: endpoint, session: fresh, name: toolName, argumentsJson: argumentsJson
+                )
+            case .httpStatus(401, _):
+                // OAuth 令牌过期：强制刷新后重连重试一次。
+                guard let refreshed = await MCPOAuth.forceRefresh(serverId: server.id) else { throw error }
+                let retryEndpoint = MCPClient.Endpoint(url: url, token: refreshed)
+                mcpRuntime.setSession(nil, for: server.id)
+                let fresh = try await mcpRuntime.client.initialize(endpoint: retryEndpoint)
+                mcpRuntime.setSession(fresh, for: server.id)
+                return try await mcpRuntime.client.callTool(
+                    endpoint: retryEndpoint, session: fresh, name: toolName, argumentsJson: argumentsJson
+                )
+            default:
+                throw error
+            }
+        }
+    }
+
+    /// 旧版 HTTP+SSE 的一次工具调用：用缓存的长连接；失败 / 已关闭则重建一次再试。
+    private static func callLegacy(server: MCPServerConfig, url: URL, toolName: String,
+                                   argumentsJson: String,
+                                   mcpRuntime: MCPRuntime) async throws -> String {
+        func connect() async throws -> MCPLegacyConnection {
+            let token = await MCPOAuth.accessToken(serverId: server.id)
+            let connection = try await MCPLegacyConnection.connectAndInitialize(
+                serverURL: url, token: token
+            )
+            mcpRuntime.setLegacyConnection(connection, for: server.id)
+            return connection
+        }
+        let existing = mcpRuntime.legacyConnection(for: server.id)
+        let connection: MCPLegacyConnection
+        if let existing, !existing.isClosed {
+            connection = existing
+        } else {
+            connection = try await connect()
+        }
+        do {
+            return try await connection.callTool(name: toolName, argumentsJson: argumentsJson)
+        } catch {
+            // 长连接断了 / 会话失效：重建一次。
+            mcpRuntime.setLegacyConnection(nil, for: server.id)
+            let fresh = try await connect()
+            return try await fresh.callTool(name: toolName, argumentsJson: argumentsJson)
         }
     }
 

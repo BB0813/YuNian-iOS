@@ -147,6 +147,23 @@ struct VoiceCallView: View {
                 .font(.footnote)
                 .foregroundStyle(c.textSecondary)
 
+            Toggle(isOn: $controller.isContinuous) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("持续对话")
+                        .font(.subheadline)
+                        .foregroundStyle(c.textPrimary)
+                    Text("读完自动继续听；朗读时开口即可打断")
+                        .font(.caption)
+                        .foregroundStyle(c.textSecondary)
+                }
+            }
+            .tint(c.accent)
+            .padding(.horizontal, YNTheme.Space.md)
+            .padding(.vertical, YNTheme.Space.sm)
+            .background(c.surface, in: RoundedRectangle(cornerRadius: YNTheme.Radius.container, style: .continuous))
+            .padding(.horizontal, YNTheme.Space.md)
+            .accessibilityHint("打开后每轮读完会自动回到在听；关闭则每次说话都要点麦克风")
+
             Button {
                 controller.stop()
                 dismiss()

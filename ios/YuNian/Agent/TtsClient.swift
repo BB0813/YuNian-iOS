@@ -706,6 +706,11 @@ final class TtsSpeaker {
 
     /// 传出「播完了 / 被停了」的一次性回调（ViewModel 用来清"朗读中"状态）。
     var onFinish: ((Bool) -> Void)?
+    /// 是否由播放器自己配置音频会话（category/active）。
+    ///
+    /// 语音通话（第 291 轮）里会话已经切到 `.playAndRecord + .voiceChat` 并保持激活，
+    /// 这里若再设成 `.playback` 会把麦克风关掉 —— 所以通话里置 false 由控制器统一管理。
+    var configuresSession = true
 
     private var player: AVAudioPlayer?
     private var pollTask: Task<Void, Never>?
@@ -716,11 +721,13 @@ final class TtsSpeaker {
     /// - Throws: 解码失败时抛出（多半是格式不支持或字节不是音频）。
     func play(_ data: Data, format: TtsClient.Format) throws {
         stop()
-        let session = AVAudioSession.sharedInstance()
-        // `.spokenAudio` 让系统按"朗读"处理（音量/耳机行为更贴近听书）。
-        // 失败不致命：仍可能出声，只是没有这层语义。
-        try? session.setCategory(.playback, mode: .spokenAudio)
-        try? session.setActive(true)
+        if configuresSession {
+            let session = AVAudioSession.sharedInstance()
+            // `.spokenAudio` 让系统按"朗读"处理（音量/耳机行为更贴近听书）。
+            // 失败不致命：仍可能出声，只是没有这层语义。
+            try? session.setCategory(.playback, mode: .spokenAudio)
+            try? session.setActive(true)
+        }
 
         let player = try AVAudioPlayer(data: data)
         player.prepareToPlay()

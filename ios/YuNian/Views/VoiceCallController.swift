@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 import Combine
 import os
 
@@ -51,18 +52,31 @@ enum VoiceCallSpeech {
         let start = text.index(text.startIndex, offsetBy: safe)
         return String(text[start...])
     }
+
+    /// 常听（全双工）时是否把一段监听到的转写当作「用户开口了」。
+    ///
+    /// 纯判定便于单测：必须正在监听、处于思考/说话阶段、且有实际文字。
+    /// 单字符也放行（用户可能只说「嗯」「等一下」）。
+    nonisolated static func shouldBargeIn(isMonitoring: Bool, phase: VoiceCallController.Phase,
+                                          transcript: String) -> Bool {
+        guard isMonitoring else { return false }
+        guard phase == .thinking || phase == .speaking else { return false }
+        return !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 }
 
-/// 语音通话控制器（第 290 轮，BACKLOG B4）。
+/// 语音通话控制器（第 290 轮；第 291 轮补全双工常听 / 回声消除 / 后台音频 / 系统中断）。
 ///
-/// ## 两阶段都在这里
-/// - **阶段 1（对讲机式）**：点一下说 → 转写 → 松手发送 → 整段回复朗读 → 回到待命。
-/// - **阶段 2（流式按句朗读 + 打断）**：监听 `ChatSession.streamingText`，按句切分、
-///   逐句合成播放（首句提前出声）；点麦克风立刻停播并进入听写（打断）。
+/// ## 三种说话方式
+/// - **按键说话（手动）**：点一下说 → 再点一下说完发送 → 朗读，回到待命。
+/// - **持续对话（默认，`isContinuous`）**：第一次开口之后，回复朗读完毕自动回到「在听」，
+///   不用再点；通话期间音频会话保持 `.playAndRecord + .voiceChat`（后台也继续）。
+/// - **全双工打断**：等回复 / 朗读期间麦克风**一直开着**（输入端启用语音处理做回声消除），
+///   检测到用户开口（转写出现文字）立即停播并取消当前回合，直接进入听写。
 ///
 /// ## 为什么不碰引擎
 /// `ChatSession` 已经通过 `AgentStreamSink` 把文字增量发布到 `streamingText`；
-/// 切句、合成、排队、打断全部在 iOS 侧完成（与 `ENGINE-ANALYSIS.md` 的建议一致）。
+/// 切句、合成、排队、打断、常听全部在 iOS 侧完成（与 `ENGINE-ANALYSIS.md` 的建议一致）。
 ///
 /// ## 与聊天页共用同一个会话
 /// 会话取自 `environment.chatSession(for:)`，就是聊天页那一份 ——
@@ -80,13 +94,21 @@ final class VoiceCallController: ObservableObject {
     }
 
     @Published private(set) var phase: Phase = .idle
-    /// 正在听的实时转写（来自 `SpeechTranscriber.transcript`）。
-    @Published private(set) var liveTranscript: String = ""
     /// 最近一条回复的预览（流式时是增量文本）。
     @Published private(set) var replyPreview: String = ""
+    /// 正在听的实时转写（来自 `SpeechTranscriber.transcript`）。
+    @Published private(set) var liveTranscript: String = ""
     /// 一行提示（失败原因 / 语音线路未配置等）。
     @Published private(set) var statusText: String?
     @Published private(set) var companionName: String = "语音通话"
+    /// 持续对话：回复读完后自动回到「在听」，不用每次点麦克风。
+    @Published var isContinuous: Bool = true {
+        didSet {
+            if isContinuous && phase == .idle && didStart && !awaitingReply && !session.isRunning {
+                beginListening()
+            }
+        }
+    }
 
     let companionId: Int64
     let transcriber = SpeechTranscriber()
@@ -112,6 +134,17 @@ final class VoiceCallController: ObservableObject {
     private var manualStop = false
     private var didStart = false
 
+    /// 等回复 / 朗读期间麦克风保持监听（全双工打断用）。
+    private var isMonitoring = false
+    /// 常听时识别器自然收尾（静音 / 时长上限）后的续听任务。
+    private var monitorRestartTask: Task<Void, Never>?
+    /// 通话音频会话是否已由本控制器配置（`.playAndRecord + .voiceChat`）。
+    private var callAudioConfigured = false
+    /// 被系统中断过（来电等），等 `.shouldResume` 再恢复。
+    private var wasInterrupted = false
+    /// 朗读失败 / 空回复之后不要自动续听一次（否则会把错误提示立刻清掉、还可能循环）。
+    private var autoListenBlocked = false
+
     init(companionId: Int64, environment: AppEnvironment) {
         self.companionId = companionId
         self.environment = environment
@@ -129,6 +162,8 @@ final class VoiceCallController: ObservableObject {
         guard !didStart else { return }
         didStart = true
 
+        configureCallAudio()
+
         speaker.onFinish = { [weak self] _ in
             guard let self else { return }
             self.ttsBusy = false
@@ -138,25 +173,12 @@ final class VoiceCallController: ObservableObject {
         // 识别器：实时文本 + 自然收尾（静音后 SFSpeechRecognizer 会自己 final）。
         transcriber.$transcript
             .receive(on: RunLoop.main)
-            .sink { [weak self] value in self?.liveTranscript = value }
+            .sink { [weak self] value in self?.handleTranscript(value) }
             .store(in: &cancellables)
 
         transcriber.$state
             .receive(on: RunLoop.main)
-            .sink { [weak self] state in
-                guard let self, self.phase == .listening, !self.manualStop else { return }
-                switch state {
-                case .idle:
-                    if !self.liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        self.finishListening()
-                    }
-                case let .unavailable(reason):
-                    self.statusText = reason
-                    self.phase = .idle
-                default:
-                    break
-                }
-            }
+            .sink { [weak self] state in self?.handleTranscriberState(state) }
             .store(in: &cancellables)
 
         // 流式文字：按句切给 TTS（阶段 2）。
@@ -199,6 +221,12 @@ final class VoiceCallController: ObservableObject {
             }
             .store(in: &cancellables)
 
+        // 系统音频中断（来电 / 其他 App 占用）：停播停听并如实提示；结束后可恢复则续听。
+        NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] note in self?.handleInterruption(note) }
+            .store(in: &cancellables)
+
         // 通话在聊天回合进行中打开：接上这一段（把已发布的状态当作本回合）。
         if session.isRunning {
             awaitingReply = true
@@ -206,9 +234,12 @@ final class VoiceCallController: ObservableObject {
         }
     }
 
-    /// 挂断 / 关闭页面：停录音、停播、停 TTS 队列；**不取消**正在生成的回合
-    /// （让它留在聊天页后台跑完并落库，与聊天页离开时的约定一致）。
+    /// 挂断 / 关闭页面：停录音、停播、停 TTS 队列、关闭通话音频会话；
+    /// **不取消**正在生成的回合（让它留在聊天页后台跑完并落库，与聊天页离开时的约定一致）。
     func stop() {
+        isMonitoring = false
+        monitorRestartTask?.cancel()
+        monitorRestartTask = nil
         manualStop = true
         transcriber.cancel()
         manualStop = false
@@ -218,27 +249,140 @@ final class VoiceCallController: ObservableObject {
         ttsBusy = false
         speaker.onFinish = nil
         speaker.stop()
+        speaker.configuresSession = true
         awaitingReply = false
         pendingUtterance = nil
         discardCurrentTurn = false
+        autoListenBlocked = false
+        wasInterrupted = false
         cancellables.removeAll()
         phase = .idle
+        if callAudioConfigured {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            callAudioConfigured = false
+        }
+    }
+
+    /// 通话音频会话：`.playAndRecord + .voiceChat`（降噪/回声消除）+ 保持激活（配合 UIBackgroundModes audio）。
+    private func configureCallAudio() {
+        guard !callAudioConfigured else { return }
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playAndRecord, mode: .voiceChat,
+                                    options: [.defaultToSpeaker, .allowBluetooth])
+            try session.setActive(true)
+        } catch {
+            log.error("通话音频会话配置失败：\(error.localizedDescription, privacy: .public)")
+            statusText = "无法启用通话音频：\(error.localizedDescription)"
+        }
+        speaker.configuresSession = false
+        callAudioConfigured = true
+    }
+
+    // MARK: - 识别器回调
+
+    private func handleTranscript(_ value: String) {
+        liveTranscript = value
+        if VoiceCallSpeech.shouldBargeIn(isMonitoring: isMonitoring, phase: phase, transcript: value) {
+            bargeIn()
+        }
+    }
+
+    private func handleTranscriberState(_ state: SpeechTranscriber.State) {
+        guard !manualStop else { return }
+        switch state {
+        case .idle:
+            if phase == .listening {
+                if !liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    finishListening()
+                }
+            } else if isMonitoring {
+                // 常听：识别器自然收尾（静音 / 时长上限）。有字就打断，没字就续听。
+                if !liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    bargeIn()
+                    if phase == .listening && transcriber.state == .idle {
+                        finishListening()
+                    }
+                } else {
+                    scheduleMonitoringRestart()
+                }
+            }
+        case let .unavailable(reason):
+            if phase == .listening {
+                statusText = reason
+                phase = .idle
+            } else if isMonitoring {
+                isMonitoring = false
+                statusText = reason
+            }
+        default:
+            break
+        }
+    }
+
+    /// 常听续一轮：识别器停了但没人说话 → 稍等 0.3 秒重新开一轮（避免忙等）。
+    private func scheduleMonitoringRestart() {
+        monitorRestartTask?.cancel()
+        monitorRestartTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled, let self else { return }
+            guard self.isMonitoring, self.isContinuous, !self.manualStop else { return }
+            guard self.phase == .thinking || self.phase == .speaking else { return }
+            self.liveTranscript = ""
+            await self.transcriber.start(callMode: true)
+        }
+    }
+
+    /// 用户打断：停播 + 取消当前回合，把麦克风里已听到的话直接当作新一轮输入。
+    private func bargeIn() {
+        guard isMonitoring else { return }
+        isMonitoring = false
+        monitorRestartTask?.cancel()
+        monitorRestartTask = nil
+        let text = liveTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        stopPlayback()
+        if session.isRunning {
+            discardCurrentTurn = true
+            awaitingReply = false
+            session.cancel(in: environment)
+        } else {
+            awaitingReply = false
+        }
+        statusText = nil
+        manualStop = false
+        phase = .listening
+        if text.isEmpty {
+            // 理论上不会发生（有文字才触发）；兜底重开一轮。
+            beginListening()
+        } else if transcriber.state == .idle {
+            // 识别器已经自然收尾：直接发送这句话。
+            finishListening()
+        }
     }
 
     // MARK: - 用户操作
 
-    /// 主按钮：待命 → 开始听；在听 → 说完发送；在说 → 打断并开始听；在想 → 无动作。
+    /// 主按钮：待命 → 开始听；在听 → 说完发送；在说 → 打断并开始听；在想 → 打断并开始听。
     func toggleTalk() {
         switch phase {
         case .idle:
+            autoListenBlocked = false
             beginListening()
         case .listening:
             finishListening()
-        case .speaking:
+        case .speaking, .thinking:
+            // 手动按键也能打断（不只靠常听）。
             stopPlayback()
+            if phase == .thinking && session.isRunning {
+                discardCurrentTurn = true
+                awaitingReply = false
+                session.cancel(in: environment)
+            }
+            isMonitoring = false
+            monitorRestartTask?.cancel()
+            monitorRestartTask = nil
+            autoListenBlocked = false
             beginListening()
-        case .thinking:
-            break
         }
     }
 
@@ -246,9 +390,25 @@ final class VoiceCallController: ObservableObject {
         statusText = nil
         replyPreview = ""
         liveTranscript = ""
+        manualStop = true
+        transcriber.cancel()
         manualStop = false
+        isMonitoring = false
+        monitorRestartTask?.cancel()
+        monitorRestartTask = nil
         phase = .listening
-        Task { await transcriber.start() }
+        Task { await transcriber.start(callMode: true) }
+    }
+
+    /// 等回复 / 朗读期间把麦克风保持开着，用于全双工打断。
+    private func startMonitoringIfNeeded() {
+        guard isContinuous, callAudioConfigured, !isMonitoring, phase != .listening else { return }
+        isMonitoring = true
+        manualStop = false
+        liveTranscript = ""
+        monitorRestartTask?.cancel()
+        monitorRestartTask = nil
+        Task { await transcriber.start(callMode: true) }
     }
 
     private func finishListening() {
@@ -266,13 +426,15 @@ final class VoiceCallController: ObservableObject {
     }
 
     private func sendUtterance(_ text: String) {
-        // 上一回合还在跑（比如用户打断的是「生成中」）：先取消，等它收尾后再发。
+        autoListenBlocked = false
+        // 上一回合还在跑：先取消，等它收尾后再发。
         if session.isRunning {
             discardCurrentTurn = true
             awaitingReply = false
             pendingUtterance = text
             session.cancel(in: environment)
             phase = .thinking
+            startMonitoringIfNeeded()
             return
         }
         statusText = nil
@@ -280,6 +442,7 @@ final class VoiceCallController: ObservableObject {
         spokenOffset = 0
         awaitingReply = true
         phase = .thinking
+        startMonitoringIfNeeded()
         Task { [weak self] in
             guard let self else { return }
             await self.session.send(text, in: self.environment)
@@ -340,6 +503,7 @@ final class VoiceCallController: ObservableObject {
                 awaitingReply = false
                 if session.lastError == nil, statusText == nil {
                     statusText = "这次没有可以朗读的文字回复"
+                    autoListenBlocked = true
                 }
             }
         }
@@ -371,6 +535,7 @@ final class VoiceCallController: ObservableObject {
         guard let plan = makeTTSPlan(text: next) else {
             ttsQueue.removeAll()
             awaitingReply = false
+            autoListenBlocked = true
             settlePhase()
             return
         }
@@ -388,6 +553,7 @@ final class VoiceCallController: ObservableObject {
                 self.ttsBusy = false
                 self.ttsQueue.removeAll()
                 self.awaitingReply = false
+                self.autoListenBlocked = true
                 self.statusText = "朗读失败：\(TtsClient.describe(error))"
                 self.settlePhase()
             }
@@ -431,14 +597,74 @@ final class VoiceCallController: ObservableObject {
         )
     }
 
+    // MARK: - 阶段收敛
+
     private func settlePhase() {
         guard phase != .listening else { return }
         if ttsBusy || !ttsQueue.isEmpty {
             if phase != .speaking { phase = .speaking }
-        } else if awaitingReply || session.isRunning {
+            return
+        }
+        if awaitingReply || session.isRunning {
             if phase != .thinking { phase = .thinking }
+            return
+        }
+        // 回复与朗读都结束了。
+        if isContinuous && !autoListenBlocked {
+            if isMonitoring {
+                // 常听已经开着：从「想/说」切回「在听」；识别器可能已经自然收尾。
+                isMonitoring = false
+                monitorRestartTask?.cancel()
+                monitorRestartTask = nil
+                phase = .listening
+                if transcriber.state == .idle {
+                    beginListening()
+                }
+            } else {
+                phase = .idle
+                beginListening()
+            }
         } else {
+            autoListenBlocked = false
             if phase != .idle { phase = .idle }
+        }
+    }
+
+    // MARK: - 系统音频中断
+
+    private func handleInterruption(_ note: Notification) {
+        guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: raw)
+        else { return }
+        switch type {
+        case .began:
+            wasInterrupted = true
+            isMonitoring = false
+            monitorRestartTask?.cancel()
+            monitorRestartTask = nil
+            stopPlayback()
+            manualStop = true
+            transcriber.cancel()
+            manualStop = false
+            awaitingReply = false
+            if session.isRunning {
+                discardCurrentTurn = true
+                session.cancel(in: environment)
+            }
+            phase = .idle
+            statusText = "音频被系统中断（来电或其他应用占用）"
+        case .ended:
+            guard wasInterrupted else { return }
+            wasInterrupted = false
+            let rawOptions = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
+            let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions)
+            if options.contains(.shouldResume) && isContinuous {
+                statusText = nil
+                configureCallAudio()
+                beginListening()
+            }
+        @unknown default:
+            break
         }
     }
 }

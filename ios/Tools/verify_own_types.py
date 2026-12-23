@@ -73,6 +73,14 @@ EXTERNAL_ALLOWLIST = {
     # SwiftUI 的外部链接按钮（第 288 轮：「我 → 关于 → 意见反馈」，
     # 打开 GitHub Issues 新建页；由系统决定 App 内还是浏览器打开）。
     "Link",
+    # AuthenticationServices（第 291 轮：MCP OAuth 登录走系统授权页 ASWebAuthenticationSession）。
+    # 回调 scheme `yunian-mcp` 已在 Info.plist 的 CFBundleURLTypes 登记。
+    "ASWebAuthenticationSession", "ASWebAuthenticationSessionError",
+    "ASWebAuthenticationPresentationContextProviding", "ASPresentationAnchor",
+    # Foundation 的 URLComponents 查询项（第 291 轮：OAuth 授权地址 / 回调解析）。
+    "URLQueryItem",
+    # AVFoundation 音频会话中断（第 291 轮：通话被来电/其他应用打断时停播停听）。
+    "InterruptionType", "InterruptionOptions",
     # ActivityKit（灵动岛 / 锁屏 Live Activity）
     # ⚠️ 第 258 轮：系统框架，本仓之外声明。
     # `ChatGenerationAttributes` 是**本仓库自己的类型**（在
