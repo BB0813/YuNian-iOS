@@ -34,6 +34,8 @@ enum MCPOAuth {
         var tokenEndpoint: String?
         /// RFC 8707 的资源指示器（MCP 服务地址）；刷新令牌时一并回传。
         var resource: String?
+        /// 本次授权使用的 scope（客户端凭据刷新时复用）。
+        var scope: String?
 
         var hasRefresh: Bool {
             !(refreshToken ?? "").isEmpty && !(tokenEndpoint ?? "").isEmpty && !(clientId ?? "").isEmpty
@@ -160,7 +162,7 @@ enum MCPOAuth {
     }
 
     static func parseTokens(from data: Data, clientId: String?, tokenEndpoint: URL?, nowMs: Int64,
-                            resource: String? = nil) throws -> Tokens {
+                            resource: String? = nil, scope: String? = nil) throws -> Tokens {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let access = obj["access_token"] as? String, !access.isEmpty
         else {
@@ -176,7 +178,8 @@ enum MCPOAuth {
             tokenType: (obj["token_type"] as? String) ?? "Bearer",
             clientId: clientId,
             tokenEndpoint: tokenEndpoint?.absoluteString,
-            resource: resource
+            resource: resource,
+            scope: scope
         )
     }
 
@@ -303,66 +306,128 @@ enum MCPOAuth {
                                       nowMs: Int64(Date().timeIntervalSince1970 * 1000),
                                       resource: tokens.resource)
         if updated.refreshToken == nil { updated.refreshToken = tokens.refreshToken }
+        if updated.scope == nil { updated.scope = tokens.scope }
         if updated.expiresAtMs == nil { updated.expiresAtMs = nil }
         return updated
+    }
+
+    /// 客户端凭据模式（第 293 轮）：不需要刷新令牌，过期后用保存的密钥重换。
+    static func clientCredentialsGrant(clientId: String,
+                                       clientSecret: String,
+                                       tokenEndpoint: URL,
+                                       scope: String?,
+                                       resource: String?,
+                                       transport: @escaping MCPClient.Transport = defaultTransport) async throws -> Tokens {
+        var pairs: [(String, String)] = [
+            ("grant_type", "client_credentials"),
+            ("client_id", clientId),
+            ("client_secret", clientSecret),
+        ]
+        if let scope, !scope.isEmpty { pairs.append(("scope", scope)) }
+        if let resource, !resource.isEmpty { pairs.append(("resource", resource)) }
+        let body = formBody(pairs)
+        let (status, data) = try await http(tokenEndpoint, method: "POST", body: body,
+                                            contentType: "application/x-www-form-urlencoded", transport: transport)
+        guard (200...299).contains(status) else {
+            throw MCPError.httpStatus(status, MCPClient.errorText(from: data))
+        }
+        return try parseTokens(from: data, clientId: clientId, tokenEndpoint: tokenEndpoint,
+                               nowMs: Int64(Date().timeIntervalSince1970 * 1000),
+                               resource: resource, scope: scope)
     }
 
     // MARK: - 登录（主线程：需要弹系统授权页）
 
     @MainActor
     static func login(server: MCPServerConfig,
+                      clientSecret: String? = nil,
                       transport: @escaping MCPClient.Transport = defaultTransport,
                       browser: (any MCPOAuthBrowserPresenting)? = nil,
                       saveTokens: @escaping @MainActor (Tokens, String) throws -> Void = { tokens, serverId in
                           try MCPOAuthStore.save(tokens, serverId: serverId)
                       }) async throws -> Tokens {
         guard let serverURL = URL(string: server.url) else { throw MCPError.invalidURL }
-
-        // 1. 受保护资源元数据（没有就退回：把服务地址的 origin 当 issuer）
-        let resource = await discoverProtectedResource(serverURL: serverURL, transport: transport)
-        let resourceIndicator = resource?.resource ?? serverURL.absoluteString
-        let configuredScope = (server.oauthScope ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let scopeValue: String?
-        if !configuredScope.isEmpty {
-            scopeValue = configuredScope
-        } else if let scopes = resource?.scopesSupported, !scopes.isEmpty {
-            scopeValue = scopes.joined(separator: " ")
-        } else {
-            scopeValue = nil
-        }
-        var issuer: URL?
-        if let first = resource?.authorizationServers.first {
-            issuer = first
-        } else if let scheme = serverURL.scheme, let host = serverURL.host {
-            var comps = URLComponents()
-            comps.scheme = scheme; comps.host = host; comps.port = serverURL.port
-            issuer = comps.url
-        }
-        guard let issuer else { throw MCPError.invalidURL }
-
-        // 2. 授权服务器元数据
-        guard let metadata = await discoverServerMetadata(issuer: issuer, transport: transport) else {
-            throw MCPError.invalidResponse("没有找到 OAuth 授权服务器元数据（/.well-known/oauth-authorization-server）")
-        }
-
-        // 3. 客户端 ID：配置里填了预注册 client_id 就跳过动态注册（第 292 轮），
-        //    否则走 RFC 7591 动态客户端注册。
+        let grant = MCPServerConfig.normalizeGrant(server.oauthGrant)
         let configuredClientId = (server.oauthClientId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let configuredScope = (server.oauthScope ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let manualAuthText = (server.oauthAuthorizationEndpoint ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let manualTokenText = (server.oauthTokenEndpoint ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let manualAuth = manualAuthText.isEmpty ? nil : URL(string: manualAuthText)
+        let manualToken = manualTokenText.isEmpty ? nil : URL(string: manualTokenText)
+
+        var authorizationEndpoint: URL?
+        var tokenEndpoint: URL?
+        var registrationEndpoint: URL?
+        var resourceIndicator = serverURL.absoluteString
+        var scopeValue: String? = configuredScope.isEmpty ? nil : configuredScope
+
+        // 端点解析（第 293 轮）：手填齐了就跳过发现；客户端凭据模式只需令牌端点。
+        let clientCredentials = grant == MCPServerConfig.oauthGrantClientCredentials
+        if (manualAuth != nil && manualToken != nil) || (clientCredentials && manualToken != nil) {
+            authorizationEndpoint = manualAuth
+            tokenEndpoint = manualToken
+        } else {
+            let resource = await discoverProtectedResource(serverURL: serverURL, transport: transport)
+            if let res = resource?.resource, !res.isEmpty { resourceIndicator = res }
+            if scopeValue == nil, let scopes = resource?.scopesSupported, !scopes.isEmpty {
+                scopeValue = scopes.joined(separator: " ")
+            }
+            var issuer: URL?
+            if let first = resource?.authorizationServers.first {
+                issuer = first
+            } else if let scheme = serverURL.scheme, let host = serverURL.host {
+                var comps = URLComponents()
+                comps.scheme = scheme; comps.host = host; comps.port = serverURL.port
+                issuer = comps.url
+            }
+            guard let issuer else { throw MCPError.invalidURL }
+            guard let metadata = await discoverServerMetadata(issuer: issuer, transport: transport) else {
+                throw MCPError.invalidResponse("没有找到 OAuth 授权服务器元数据；可在编辑页手填授权端点与令牌端点")
+            }
+            authorizationEndpoint = manualAuth ?? metadata.authorizationEndpoint
+            tokenEndpoint = manualToken ?? metadata.tokenEndpoint
+            registrationEndpoint = metadata.registrationEndpoint
+        }
+
+        guard let tokenEndpoint else {
+            throw MCPError.invalidResponse("缺少 OAuth 令牌端点：请在编辑页手填令牌端点")
+        }
+
+        if clientCredentials {
+            let secret = (clientSecret ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !configuredClientId.isEmpty else {
+                throw MCPError.invalidResponse("客户端凭据模式需要填写 OAuth 客户端 ID")
+            }
+            guard !secret.isEmpty else {
+                throw MCPError.invalidResponse("客户端凭据模式需要填写 OAuth 客户端密钥")
+            }
+            try? MCPOAuthStore.saveClientSecret(secret, serverId: server.id)
+            let tokens = try await clientCredentialsGrant(
+                clientId: configuredClientId, clientSecret: secret,
+                tokenEndpoint: tokenEndpoint, scope: scopeValue,
+                resource: resourceIndicator, transport: transport
+            )
+            try saveTokens(tokens, server.id)
+            return tokens
+        }
+
+        // 授权码 + PKCE
+        guard let authorizationEndpoint else {
+            throw MCPError.invalidResponse("缺少 OAuth 授权端点：请在编辑页手填授权端点")
+        }
         let clientId: String
         if !configuredClientId.isEmpty {
             clientId = configuredClientId
         } else {
-            guard let registrationEndpoint = metadata.registrationEndpoint else {
-                throw MCPError.invalidResponse("该授权服务器不支持动态客户端注册：请在编辑页填写预注册的 OAuth 客户端 ID")
+            guard let registrationEndpoint else {
+                throw MCPError.invalidResponse("该授权服务器不支持动态客户端注册：请在编辑页填写预注册的 OAuth 客户端 ID，或手填授权端点与令牌端点")
             }
             clientId = try await registerClient(registrationEndpoint: registrationEndpoint, transport: transport)
         }
-
-        // 4. 授权码 + PKCE
         let pkce = makePKCE()
         let state = randomState()
         guard let authorizeURL = authorizationURL(
-            base: metadata.authorizationEndpoint,
+            base: authorizationEndpoint,
             clientId: clientId,
             redirectURI: redirectURI,
             codeChallenge: pkce.challenge,
@@ -376,7 +441,7 @@ enum MCPOAuth {
         let callback = try await presenter.authenticate(url: authorizeURL, callbackScheme: callbackScheme)
         let code = try authorizationCode(from: callback, expectedState: state)
 
-        // 5. 换令牌（RFC 8707：token 请求同样带 resource）
+        // 换令牌（RFC 8707：token 请求同样带 resource）
         var tokenPairs: [(String, String)] = [
             ("grant_type", "authorization_code"),
             ("code", code),
@@ -388,14 +453,14 @@ enum MCPOAuth {
             tokenPairs.append(("resource", resourceIndicator))
         }
         let body = formBody(tokenPairs)
-        let (status, data) = try await http(metadata.tokenEndpoint, method: "POST", body: body,
+        let (status, data) = try await http(tokenEndpoint, method: "POST", body: body,
                                             contentType: "application/x-www-form-urlencoded", transport: transport)
         guard (200...299).contains(status) else {
             throw MCPError.httpStatus(status, MCPClient.errorText(from: data))
         }
-        let tokens = try parseTokens(from: data, clientId: clientId, tokenEndpoint: metadata.tokenEndpoint,
+        let tokens = try parseTokens(from: data, clientId: clientId, tokenEndpoint: tokenEndpoint,
                                      nowMs: Int64(Date().timeIntervalSince1970 * 1000),
-                                     resource: resourceIndicator)
+                                     resource: resourceIndicator, scope: scopeValue)
         try saveTokens(tokens, server.id)
         return tokens
     }
@@ -413,23 +478,41 @@ enum MCPOAuth {
         if let exp = tokens.expiresAtMs, exp > nowMs + 60_000 {
             return tokens.accessToken
         }
-        if tokens.expiresAtMs != nil, tokens.hasRefresh {
-            if let fresh = try? await refresh(tokens: tokens, transport: transport) {
-                try? MCPOAuthStore.save(fresh, serverId: serverId)
-                tokens = fresh
-                return tokens.accessToken
+        if tokens.expiresAtMs != nil {
+            if tokens.hasRefresh {
+                if let fresh = try? await refresh(tokens: tokens, transport: transport) {
+                    try? MCPOAuthStore.save(fresh, serverId: serverId)
+                    tokens = fresh
+                    return tokens.accessToken
+                }
+                return ""
             }
+            // 客户端凭据模式没有 refresh_token：用保存的密钥重换一次。
+            if let fresh = await forceRefresh(serverId: serverId, transport: transport) { return fresh }
             return ""
         }
         // 服务端没给 expires_in：当作长期有效
         return tokens.accessToken
     }
 
-    /// 401 之后强制刷新一次；失败返回 nil。
+    /// 401 / 过期后强制换一次令牌；失败返回 nil。
+    /// refresh_token 优先，其次客户端凭据（用钥匙串里保存的 client_secret 重走 grant）。
     static func forceRefresh(serverId: String,
                              transport: @escaping MCPClient.Transport = defaultTransport) async -> String? {
-        guard let tokens = MCPOAuthStore.load(serverId: serverId), tokens.hasRefresh else { return nil }
-        guard let fresh = try? await refresh(tokens: tokens, transport: transport) else { return nil }
+        guard let tokens = MCPOAuthStore.load(serverId: serverId) else { return nil }
+        if tokens.hasRefresh {
+            guard let fresh = try? await refresh(tokens: tokens, transport: transport) else { return nil }
+            try? MCPOAuthStore.save(fresh, serverId: serverId)
+            return fresh.accessToken
+        }
+        guard let clientId = tokens.clientId, let endpointString = tokens.tokenEndpoint,
+              let endpoint = URL(string: endpointString) else { return nil }
+        let secret = MCPOAuthStore.clientSecret(serverId: serverId)
+        guard !secret.isEmpty else { return nil }
+        guard let fresh = try? await clientCredentialsGrant(
+            clientId: clientId, clientSecret: secret, tokenEndpoint: endpoint,
+            scope: tokens.scope, resource: tokens.resource, transport: transport
+        ) else { return nil }
         try? MCPOAuthStore.save(fresh, serverId: serverId)
         return fresh.accessToken
     }
@@ -457,6 +540,26 @@ enum MCPOAuthStore {
 
     static func clear(serverId: String) {
         _ = KeychainStore.remove(key(serverId: serverId))
+        _ = KeychainStore.remove(secretKey(serverId: serverId))
+    }
+
+    // MARK: - 客户端凭据的密钥（第 293 轮）
+
+    static let secretPrefix = "mcp_oauth_secret_"
+
+    static func secretKey(serverId: String) -> String { secretPrefix + serverId }
+
+    static func saveClientSecret(_ secret: String?, serverId: String) throws {
+        let trimmed = secret?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty {
+            _ = KeychainStore.remove(secretKey(serverId: serverId))
+        } else {
+            try KeychainStore.set(trimmed, for: secretKey(serverId: serverId))
+        }
+    }
+
+    static func clientSecret(serverId: String) -> String {
+        KeychainStore.string(for: secretKey(serverId: serverId)) ?? ""
     }
 
     static func hasTokens(serverId: String) -> Bool {

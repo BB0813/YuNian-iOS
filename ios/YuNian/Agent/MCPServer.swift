@@ -26,6 +26,20 @@ struct MCPServerConfig: Codable, Equatable, Identifiable, Sendable {
     var oauthClientId: String? = nil
     /// OAuth scope 覆盖（空格分隔）。留空 = 用受保护资源元数据里的 `scopes_supported`。
     var oauthScope: String? = nil
+    /// OAuth 授权方式（第 293 轮）：nil / `"authorization_code"`（默认）或 `"client_credentials"`。
+    var oauthGrant: String? = nil
+    /// 手填授权端点（跳过元数据发现；第 293 轮）。
+    var oauthAuthorizationEndpoint: String? = nil
+    /// 手填令牌端点（跳过元数据发现；第 293 轮）。
+    var oauthTokenEndpoint: String? = nil
+
+    static let oauthGrantCode = "authorization_code"
+    static let oauthGrantClientCredentials = "client_credentials"
+
+    static func normalizeGrant(_ raw: String?) -> String {
+        let value = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return value == oauthGrantClientCredentials ? oauthGrantClientCredentials : oauthGrantCode
+    }
 
     static let httpTransport = "http"
     /// 旧版 HTTP+SSE（协议 2024-11-05）。
@@ -47,7 +61,10 @@ struct MCPServerConfig: Codable, Equatable, Identifiable, Sendable {
          transport: String = MCPServerConfig.httpTransport,
          enabled: Bool = true,
          oauthClientId: String? = nil,
-         oauthScope: String? = nil) {
+         oauthScope: String? = nil,
+         oauthGrant: String? = nil,
+         oauthAuthorizationEndpoint: String? = nil,
+         oauthTokenEndpoint: String? = nil) {
         self.id = id
         self.name = name
         self.url = url
@@ -55,6 +72,9 @@ struct MCPServerConfig: Codable, Equatable, Identifiable, Sendable {
         self.enabled = enabled
         self.oauthClientId = oauthClientId
         self.oauthScope = oauthScope
+        self.oauthGrant = oauthGrant
+        self.oauthAuthorizationEndpoint = oauthAuthorizationEndpoint
+        self.oauthTokenEndpoint = oauthTokenEndpoint
     }
 }
 

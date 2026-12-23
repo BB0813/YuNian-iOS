@@ -747,4 +747,87 @@ final class MCPTests: XCTestCase {
         XCTAssertEqual(items["scope"], "read write", "手填 scope 优先于 scopes_supported")
     }
 
+    @MainActor
+    func testOAuthManualEndpointsSkipDiscovery() async throws {
+        let serverURL = URL(string: "https://mcp.example/mcp")!
+        var getCalls = 0
+        let transport: MCPClient.Transport = { request in
+            if request.httpMethod == "GET" { getCalls += 1 }
+            let body = String(data: request.httpBody ?? Data(), encoding: .utf8) ?? ""
+            let ok = request.url?.absoluteString == "https://manual.example/token" && body.contains("code=the-code")
+                && body.contains("client_id=client-1")
+            let payload: [String: Any] = ok
+                ? ["access_token": "at-manual", "expires_in": 3600, "token_type": "Bearer"]
+                : ["error": "invalid_request"]
+            let data = try! JSONSerialization.data(withJSONObject: payload)
+            let response = HTTPURLResponse(url: request.url!, statusCode: ok ? 200 : 400,
+                                           httpVersion: "HTTP/1.1",
+                                           headerFields: ["Content-Type": "application/json"])!
+            return (data, response)
+        }
+        let server = MCPServerConfig(
+            id: "s-manual", name: "Manual", url: serverURL.absoluteString,
+            oauthClientId: "client-1",
+            oauthAuthorizationEndpoint: "https://manual.example/authorize",
+            oauthTokenEndpoint: "https://manual.example/token"
+        )
+        let browser = MockBrowser()
+        let tokens = try await MCPOAuth.login(server: server, transport: transport, browser: browser) { _, _ in }
+        XCTAssertEqual(tokens.accessToken, "at-manual")
+        XCTAssertEqual(getCalls, 0, "手填授权/令牌端点后不应再请求发现地址")
+        let items = MCPOAuth.parseQueryItems(try XCTUnwrap(browser.lastAuthorizeURL))
+        XCTAssertEqual(browser.lastAuthorizeURL?.absoluteString.hasPrefix("https://manual.example/authorize") , true)
+        XCTAssertEqual(items["client_id"], "client-1")
+        XCTAssertEqual(tokens.resource, serverURL.absoluteString)
+    }
+
+    @MainActor
+    func testOAuthClientCredentialsFlow() async throws {
+        let transport: MCPClient.Transport = { request in
+            let body = String(data: request.httpBody ?? Data(), encoding: .utf8) ?? ""
+            let ok = body.contains("grant_type=client_credentials")
+                && body.contains("client_id=svc-client")
+                && body.contains("client_secret=s3cret")
+                && body.contains("scope=read")
+            let payload: [String: Any] = ok
+                ? ["access_token": "at-svc", "expires_in": 600, "token_type": "Bearer"]
+                : ["error": "invalid_client"]
+            let data = try! JSONSerialization.data(withJSONObject: payload)
+            let response = HTTPURLResponse(url: request.url!, statusCode: ok ? 200 : 400,
+                                           httpVersion: "HTTP/1.1",
+                                           headerFields: ["Content-Type": "application/json"])!
+            return (data, response)
+        }
+        let server = MCPServerConfig(
+            id: "s-svc", name: "Service", url: "https://mcp.example/mcp",
+            oauthClientId: "svc-client", oauthScope: "read",
+            oauthGrant: MCPServerConfig.oauthGrantClientCredentials,
+            oauthTokenEndpoint: "https://manual.example/token"
+        )
+        var saved: MCPOAuth.Tokens?
+        let tokens = try await MCPOAuth.login(server: server, clientSecret: "s3cret", transport: transport) { tokens, _ in
+            saved = tokens
+        }
+        XCTAssertEqual(tokens.accessToken, "at-svc")
+        XCTAssertNil(tokens.refreshToken, "客户端凭据没有 refresh_token")
+        XCTAssertEqual(tokens.clientId, "svc-client")
+        XCTAssertEqual(tokens.tokenEndpoint, "https://manual.example/token")
+        XCTAssertEqual(tokens.scope, "read")
+        XCTAssertTrue(tokens.expiresAtMs != nil)
+        XCTAssertEqual(saved?.accessToken, "at-svc")
+    }
+
+    func testOAuthStoreSummaryAndConfigRoundTrip() throws {
+        var config = MCPServerConfig(id: "s-x", name: "X", url: "https://x.example/mcp",
+                                     oauthClientId: "cid", oauthScope: "a b",
+                                     oauthGrant: MCPServerConfig.oauthGrantClientCredentials,
+                                     oauthAuthorizationEndpoint: "https://a.example/auth",
+                                     oauthTokenEndpoint: "https://a.example/tok")
+        try MCPServerStore.save([config], to: repo)
+        XCTAssertEqual(MCPServerStore.servers(from: repo), [config])
+        config.oauthGrant = nil
+        try MCPServerStore.save([config], to: repo)
+        XCTAssertEqual(MCPServerStore.servers(from: repo).first?.oauthGrant, nil)
+    }
+
 }

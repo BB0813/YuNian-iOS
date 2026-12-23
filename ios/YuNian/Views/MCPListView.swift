@@ -217,6 +217,11 @@ struct MCPServerEditView: View {
     @State private var oauthMessage: String?
     @State private var oauthClientId: String
     @State private var oauthScope: String
+    @State private var oauthGrant: String
+    @State private var oauthAuthEndpoint: String
+    @State private var oauthTokenEndpoint: String
+    @State private var oauthClientSecret: String = ""
+    @State private var hasExistingSecret = false
 
     init(server: MCPServerConfig?, onFinished: @escaping () -> Void = {}) {
         self.existing = server
@@ -228,6 +233,9 @@ struct MCPServerEditView: View {
         _draftId = State(initialValue: server?.id ?? UUID().uuidString)
         _oauthClientId = State(initialValue: server?.oauthClientId ?? "")
         _oauthScope = State(initialValue: server?.oauthScope ?? "")
+        _oauthGrant = State(initialValue: MCPServerConfig.normalizeGrant(server?.oauthGrant))
+        _oauthAuthEndpoint = State(initialValue: server?.oauthAuthorizationEndpoint ?? "")
+        _oauthTokenEndpoint = State(initialValue: server?.oauthTokenEndpoint ?? "")
     }
 
     var body: some View {
@@ -276,12 +284,31 @@ struct MCPServerEditView: View {
             }
 
             Section {
+                Picker("授权方式", selection: $oauthGrant) {
+                    Text("授权码 + PKCE").tag(MCPServerConfig.oauthGrantCode)
+                    Text("客户端凭据").tag(MCPServerConfig.oauthGrantClientCredentials)
+                }
                 TextField("OAuth 客户端 ID（可选，预注册）", text: $oauthClientId)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                if oauthGrant == MCPServerConfig.oauthGrantClientCredentials {
+                    SecureField(hasExistingSecret ? "客户端密钥已保存（留空保持不变）" : "OAuth 客户端密钥", text: $oauthClientSecret)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
                 TextField("Scope（可选，空格分隔）", text: $oauthScope)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                if oauthGrant == MCPServerConfig.oauthGrantCode {
+                    TextField("授权端点（可选，手填）", text: $oauthAuthEndpoint)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                }
+                TextField("令牌端点（可选，手填）", text: $oauthTokenEndpoint)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
 
                 Button {
                     Task { await runOAuthLogin() }
@@ -292,15 +319,27 @@ struct MCPServerEditView: View {
                         } else {
                             Image(systemName: "person.badge.key")
                         }
-                        Text(oauthBusy ? "正在等待授权…" : (hasOAuth ? "重新进行 OAuth 登录" : "OAuth 登录"))
+                        Text(oauthBusy ? "正在等待授权…"
+                                        : (oauthGrant == MCPServerConfig.oauthGrantClientCredentials
+                                            ? "获取令牌（客户端凭据）"
+                                            : (hasOAuth ? "重新进行 OAuth 登录" : "OAuth 登录")))
                     }
                 }
                 .disabled(oauthBusy || probe == .testing)
 
                 if hasOAuth {
+                    Button {
+                        Task { await runOAuthRefresh() }
+                    } label: {
+                        Label("刷新 OAuth 令牌", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(oauthBusy)
+
                     Button(role: .destructive) {
                         MCPOAuthStore.clear(serverId: draftId)
                         hasOAuth = false
+                        hasExistingSecret = false
+                        oauthClientSecret = ""
                         oauthMessage = nil
                         if existing != nil { environment.refreshMCPTools() }
                     } label: {
@@ -316,7 +355,7 @@ struct MCPServerEditView: View {
                     Text(MCPOAuthStore.summary(serverId: draftId) ?? "已授权")
                         .foregroundStyle(c.success)
                 } else {
-                    Text("需要 OAuth 的 MCP 服务：点「OAuth 登录」走系统授权页（PKCE）。客户端 ID 留空则用动态客户端注册；服务端不支持动态注册时，填它的预注册客户端 ID（回调地址填 \(MCPOAuth.redirectURI)）。Scope 留空则用服务端声明的 scopes_supported。")
+                    Text("授权码模式：客户端 ID 留空则用动态客户端注册；服务端不支持动态注册时填预注册客户端 ID（回调地址 \(MCPOAuth.redirectURI)）。服务端没有规范的发现地址时可手填授权端点 / 令牌端点。客户端凭据模式需要填客户端 ID 与密钥（密钥只存钥匙串）。")
                 }
             }
 
@@ -402,6 +441,7 @@ struct MCPServerEditView: View {
                 hasExistingToken = !MCPServerStore.token(for: existing.id).isEmpty
             }
             hasOAuth = MCPOAuthStore.hasTokens(serverId: draftId)
+            hasExistingSecret = !MCPOAuthStore.clientSecret(serverId: draftId).isEmpty
         }
         .onChange(of: name) { _, _ in resetProbe() }
         .onChange(of: url) { _, _ in resetProbe() }
@@ -451,6 +491,8 @@ struct MCPServerEditView: View {
         }
         let clientId = oauthClientId.trimmingCharacters(in: .whitespacesAndNewlines)
         let scope = oauthScope.trimmingCharacters(in: .whitespacesAndNewlines)
+        let authEndpoint = oauthAuthEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tokenEndpoint = oauthTokenEndpoint.trimmingCharacters(in: .whitespacesAndNewlines)
         return MCPServerConfig(
             id: draftId,
             name: MCPServerValidation.cleanName(name),
@@ -458,7 +500,10 @@ struct MCPServerEditView: View {
             transport: MCPServerConfig.normalizeTransport(transport),
             enabled: enabled,
             oauthClientId: clientId.isEmpty ? nil : clientId,
-            oauthScope: scope.isEmpty ? nil : scope
+            oauthScope: scope.isEmpty ? nil : scope,
+            oauthGrant: MCPServerConfig.normalizeGrant(oauthGrant),
+            oauthAuthorizationEndpoint: authEndpoint.isEmpty ? nil : authEndpoint,
+            oauthTokenEndpoint: tokenEndpoint.isEmpty ? nil : tokenEndpoint
         )
     }
 
@@ -495,10 +540,27 @@ struct MCPServerEditView: View {
         config.enabled = true
         oauthBusy = true
         defer { oauthBusy = false }
+        let typedSecret = oauthClientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveSecret = typedSecret.isEmpty
+            ? MCPOAuthStore.clientSecret(serverId: draftId) : typedSecret
         do {
-            let tokens = try await MCPOAuth.login(server: config)
+            let tokens = try await MCPOAuth.login(
+                server: config,
+                clientSecret: effectiveSecret.isEmpty ? nil : effectiveSecret
+            )
             hasOAuth = true
-            oauthMessage = "登录成功。"
+            var message = "登录成功。"
+            if !typedSecret.isEmpty {
+                do {
+                    try MCPOAuthStore.saveClientSecret(typedSecret, serverId: draftId)
+                    hasExistingSecret = true
+                } catch {
+                    message = "令牌已获取，但客户端密钥保存失败（钥匙串不可用）：\(error.localizedDescription)"
+                }
+            } else if !effectiveSecret.isEmpty {
+                hasExistingSecret = true
+            }
+            oauthMessage = message
             // 登录后顺手测试连接，让用户立刻看到工具。
             let tools = try await MCPToolBridge.probe(server: config, token: tokens.accessToken)
             probedTools = tools
@@ -507,6 +569,19 @@ struct MCPServerEditView: View {
             oauthMessage = "已取消登录。"
         } catch {
             oauthMessage = "登录失败：\(MCPClient.describe(error))"
+        }
+    }
+
+    @MainActor
+    private func runOAuthRefresh() async {
+        oauthMessage = nil
+        oauthBusy = true
+        defer { oauthBusy = false }
+        if await MCPOAuth.forceRefresh(serverId: draftId) != nil {
+            oauthMessage = "已刷新令牌。" + (MCPOAuthStore.summary(serverId: draftId).map { " \($0)" } ?? "")
+            if existing != nil { environment.refreshMCPTools() }
+        } else {
+            oauthMessage = "刷新失败：没有可用的 refresh_token 或客户端密钥，请重新登录。"
         }
     }
 
@@ -519,12 +594,16 @@ struct MCPServerEditView: View {
         guard let config = candidate() else { return }
         let id = config.id
         let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedSecret = oauthClientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             if !trimmedToken.isEmpty {
                 try MCPServerStore.setToken(trimmedToken, for: id)
             }
+            if !trimmedSecret.isEmpty {
+                try MCPOAuthStore.saveClientSecret(trimmedSecret, serverId: id)
+            }
         } catch {
-            notice = "保存访问令牌失败（钥匙串不可用）：\(error.localizedDescription)"
+            notice = "保存密钥失败（钥匙串不可用）：\(error.localizedDescription)"
             noticeIsWarning = true
             return
         }
