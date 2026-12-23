@@ -15,12 +15,12 @@
 | 项 | 状态 |
 |---|---|
 | 仓库 | `github.com/YueYingQingMeng/YuNian-iOS`，main 分支 |
-| 最新提交 | 见 `git log -1`（`76acf19`：FEATURES 实测记录；之前 `febee82` Beta 6、`9c06392` README、`6d53bfb` Issue #2 修复） |
+| 最新提交 | 见 `git log -1`（`9abc613`：FEATURES 实测记录；之前 `615924b` Beta 6、`f407d4c` README、`9a09692` Issue #2 修复） |
 | 构建 | ✅ 模拟器 + 真机（无签名）都通过 |
 | Rust 测试 | 216 项全过 |
 | iOS 测试 | 878 项全过（72 个测试文件） |
 | 本地关卡 | 35 项全过 |
-| CI | 4 个 job（`76acf19` 全绿）。⚠️ 2026-12-22 晚 macos-26 runner 紧张时，排队满 15 分钟会被 GitHub 取消 —— 遇到 `cancelled` 且没有 runner 名，直接 `gh run rerun <id> --failed` 重跑即可 |
+| CI | 4 个 job（`9abc613` 全绿）。⚠️ 2026-12-22 晚 macos-26 runner 紧张时，排队满 15 分钟会被 GitHub 取消 —— 遇到 `cancelled` 且没有 runner 名，直接 `gh run rerun <id> --failed` 重跑即可 |
 
 **不要做的事**：
 - 不要再用 xtool / WSL（已迁到原生 Mac + Xcode）
@@ -91,9 +91,9 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 | `68bc1c5` | **Beta 5（1.0.0 (5)）** + CI 增量构建缓存 |
 | `8470ccb` | 全量排查出的 8 个功能缺陷（群聊上下文 / 主动留言 / 更新检查 / 搜索等） |
 | `9aeaa8a` | **全量 UI/UX 重写 v6「墨与紫」** |
-| `6d53bfb` | **Issue #2**：Live Activity 扩展 Bundle ID 被 CI 全局覆盖，侧载失败（改为由 `YUNIAN_BUNDLE_ID` 派生 + 组装断言） |
-| `febee82` | **Beta 6（1.0.0 (6)）** + 我 → 关于 → 意见反馈 |
-| `1d5290f` | FEATURES 状态核对（群聊 / 快捷指令 / 主动留言 / 删除会话）；NEXT-AGENT.md 收敛为 Aru 参考索引 |
+| `9a09692` | **Issue #2**：Live Activity 扩展 Bundle ID 被 CI 全局覆盖，侧载失败（改为由 `YUNIAN_BUNDLE_ID` 派生 + 组装断言） |
+| `615924b` | **Beta 6（1.0.0 (6)）** + 我 → 关于 → 意见反馈 |
+| `eba63b8` | FEATURES 状态核对（群聊 / 快捷指令 / 主动留言 / 删除会话）；NEXT-AGENT.md 收敛为 Aru 参考索引 |
 
 ### 其他大块功能（12-04 之前已做，接手时不要重复做）
 
