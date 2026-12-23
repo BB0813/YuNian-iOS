@@ -86,4 +86,14 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertFalse(VoiceCallSpeech.shouldBargeIn(isMonitoring: true, phase: .idle, transcript: "hi"))
     }
 
+    // MARK: - 通话计时格式（第 292 轮）
+
+    func testCallDurationFormatting() {
+        XCTAssertEqual(VoiceCallController.formatDuration(0), "00:00")
+        XCTAssertEqual(VoiceCallController.formatDuration(65), "01:05")
+        XCTAssertEqual(VoiceCallController.formatDuration(600), "10:00")
+        XCTAssertEqual(VoiceCallController.formatDuration(3600), "1:00:00")
+        XCTAssertEqual(VoiceCallController.formatDuration(-5), "00:00", "负数钳到 0")
+    }
+
 }

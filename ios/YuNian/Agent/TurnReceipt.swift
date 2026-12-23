@@ -50,6 +50,13 @@ struct TurnReceipt: Equatable {
     /// 让 iOS 用"它看得见的工具"去估，会得到一个**偏低**的数字 ——
     /// 而低估比缺失更糟：用户会以为"工具不是成本"，于是永远不去优化。
     var ledgerToolsJson: String? = nil
+    /// 从 `prompt_audit` 回读到的账本原文（v2 账本 JSON）。
+    ///
+    /// 为什么要有：落库时 `fragmentsJson` 存的是 **v2 账本**（对象），
+    /// `decodeSegments` 只认 v1 数组 → 回读后 `segments` 为空，
+    /// `ContextLedger.best` 的 `v2JSON(receipt:)` 也重建不出来（需要 v1 片段）。
+    /// 把原文带上后，重启后打开的账本仍能 `ContextLedger.decode(fragmentsJson:)`。
+    var persistedLedgerJson: String? = nil
 
     /// 一个材料片段（本机估算口径）。
     struct Segment: Equatable, Identifiable {
@@ -406,20 +413,24 @@ enum TurnReceiptStore {
                            systemPromptHash, toolNames
                     FROM prompt_audit WHERE sessionId = ? ORDER BY id DESC LIMIT 1
                     """, arguments: [turnId]) else { return nil }
+                let rawFragments = row["fragmentsJson"] as String? ?? "[]"
+                let persistedV2 = rawFragments.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{")
+                    ? rawFragments : nil
                 return TurnReceipt(
                     turnId: turnId,
                     timestamp: row["timestamp"] as Int64? ?? 0,
                     companionId: row["companionId"] as Int64? ?? 0,
                     provider: "",
                     model: "",
-                    segments: decodeSegments(row["fragmentsJson"] as String? ?? "[]"),
+                    segments: decodeSegments(rawFragments),
                     usage: nil,
                     roundsUsed: UInt32(row["roundsUsed"] as Int? ?? 0),
                     finishReason: "",
                     toolNames: (row["toolNames"] as String? ?? "")
                         .split(separator: ",").map(String.init).filter { !$0.isEmpty },
                     systemPromptHash: row["systemPromptHash"] as String? ?? "",
-                    skipped: []
+                    skipped: [],
+                    persistedLedgerJson: persistedV2
                 )
             }
         } catch {

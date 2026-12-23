@@ -325,7 +325,11 @@ private struct ChatViewContent: View {
         // 语音通话（第 290 轮）：全屏通话页与聊天共用同一个 ChatSession。
         // 打开期间压住聊天页的自动朗读（由通话控制器逐句朗读）。
         .fullScreenCover(isPresented: $showVoiceCall) {
-            VoiceCallView(companionId: model.companionId, environment: environment)
+            VoiceCallView(companionId: model.companionId, environment: environment, onEnded: { interrupted in
+                if interrupted {
+                    model.notice = "已打断刚才的回复"
+                }
+            })
         }
         .onChange(of: showVoiceCall) { _, active in
             model.setVoiceCallActive(active)

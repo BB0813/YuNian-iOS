@@ -168,6 +168,23 @@ struct CompanionHubView: View {
                               subtitle: stats.worldbookSubtitle)
             }
 
+            // 第 292 轮（Aru 对齐）：角色页补齐「技能」与「对话回顾」两个直达入口。
+            NavigationLink {
+                SkillLibraryView()
+            } label: {
+                YNSettingsRow(icon: "wrench.and.screwdriver",
+                              title: "技能",
+                              subtitle: "全局技能库：导入、启用/禁用、看正文。")
+            }
+
+            NavigationLink {
+                CompanionReviewView(companionId: companion.id, companionName: companion.name)
+            } label: {
+                YNSettingsRow(icon: "list.bullet.rectangle",
+                              title: "对话回顾",
+                              subtitle: "最近回复与每轮的上下文账本。")
+            }
+
             NavigationLink {
                 FeatureRouteView()
             } label: {

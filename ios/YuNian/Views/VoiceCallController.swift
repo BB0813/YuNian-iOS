@@ -118,6 +118,34 @@ final class VoiceCallController: ObservableObject {
     private let speaker = TtsSpeaker()
     private let log = Logger(subsystem: "com.yunian.ai", category: "chat.voicecall")
 
+    // MARK: - 第 292 轮：通话体验（计时 / 静音 / 输出路由）
+
+    /// 通话已进行秒数（页面打开开始计）。
+    @Published private(set) var callDurationSeconds: Int = 0
+    /// 静音：只停麦克风输入（`SpeechTranscriber.setMuted`），朗读照常。
+    @Published var isMuted: Bool = false {
+        didSet { transcriber.setMuted(isMuted) }
+    }
+    /// 扬声器开关：true = 扬声器（默认）；false = 听筒 / 系统默认路由。
+    @Published private(set) var isSpeakerOn: Bool = true
+    /// 当前输出路由名（「扬声器」/「听筒」/蓝牙设备名），来自 AVAudioSession。
+    @Published private(set) var routeName: String = ""
+    /// 本次通话是否打断过正在生成 / 朗读的回复（挂断时给聊天页一句「已打断」提示）。
+    private(set) var didInterruptTurn = false
+
+    private var timerTask: Task<Void, Never>?
+    private var callStartedAt: Date?
+
+    /// 把秒数格式化成 `mm:ss`（满 1 小时 `h:mm:ss`）。纯函数便于单测。
+    nonisolated static func formatDuration(_ seconds: Int) -> String {
+        let total = max(0, seconds)
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
+        return String(format: "%02d:%02d", m, s)
+    }
+
     private var cancellables = Set<AnyCancellable>()
     private var ttsQueue: [String] = []
     private var ttsBusy = false
@@ -162,7 +190,15 @@ final class VoiceCallController: ObservableObject {
         guard !didStart else { return }
         didStart = true
 
+        didInterruptTurn = false
+        transcriber.setMuted(isMuted)
         configureCallAudio()
+        callStartedAt = Date()
+        startTimer()
+        NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.refreshRouteName() }
+            .store(in: &cancellables)
 
         speaker.onFinish = { [weak self] _ in
             guard let self else { return }
@@ -237,6 +273,11 @@ final class VoiceCallController: ObservableObject {
     /// 挂断 / 关闭页面：停录音、停播、停 TTS 队列、关闭通话音频会话；
     /// **不取消**正在生成的回合（让它留在聊天页后台跑完并落库，与聊天页离开时的约定一致）。
     func stop() {
+        timerTask?.cancel()
+        timerTask = nil
+        if isMuted { isMuted = false } else { transcriber.setMuted(false) }
+        isSpeakerOn = true
+        try? AVAudioSession.sharedInstance().overrideOutputAudioPort(.none)
         isMonitoring = false
         monitorRestartTask?.cancel()
         monitorRestartTask = nil
@@ -266,17 +307,54 @@ final class VoiceCallController: ObservableObject {
     /// 通话音频会话：`.playAndRecord + .voiceChat`（降噪/回声消除）+ 保持激活（配合 UIBackgroundModes audio）。
     private func configureCallAudio() {
         guard !callAudioConfigured else { return }
+        applyCallAudioSession()
+        speaker.configuresSession = false
+        callAudioConfigured = true
+        refreshRouteName()
+    }
+
+    /// 按当前 `isSpeakerOn` 设置音频会话（扬声器 / 听筒；蓝牙由系统优先路由）。
+    private func applyCallAudioSession() {
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playAndRecord, mode: .voiceChat,
-                                    options: [.defaultToSpeaker, .allowBluetooth])
+            if isSpeakerOn {
+                try session.setCategory(.playAndRecord, mode: .voiceChat,
+                                        options: [.defaultToSpeaker, .allowBluetooth])
+                try session.overrideOutputAudioPort(.speaker)
+            } else {
+                try session.setCategory(.playAndRecord, mode: .voiceChat,
+                                        options: [.allowBluetooth])
+                try session.overrideOutputAudioPort(.none)
+            }
             try session.setActive(true)
         } catch {
             log.error("通话音频会话配置失败：\(error.localizedDescription, privacy: .public)")
             statusText = "无法启用通话音频：\(error.localizedDescription)"
         }
-        speaker.configuresSession = false
-        callAudioConfigured = true
+    }
+
+    /// 切换扬声器 / 听筒（第 292 轮）。
+    func toggleSpeaker() {
+        isSpeakerOn.toggle()
+        applyCallAudioSession()
+        refreshRouteName()
+    }
+
+    private func refreshRouteName() {
+        let name = AVAudioSession.sharedInstance().currentRoute.outputs.first?.portName ?? ""
+        if !name.isEmpty { routeName = name }
+    }
+
+    private func startTimer() {
+        timerTask?.cancel()
+        timerTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, !Task.isCancelled, let started = self.callStartedAt else { return }
+                let seconds = max(0, Int(Date().timeIntervalSince(started)))
+                if seconds != self.callDurationSeconds { self.callDurationSeconds = seconds }
+            }
+        }
     }
 
     // MARK: - 识别器回调
@@ -346,6 +424,7 @@ final class VoiceCallController: ObservableObject {
         let hadPendingTurn = awaitingReply || session.isRunning
         if hadPendingTurn {
             discardCurrentTurn = true
+            didInterruptTurn = true
         }
         if session.isRunning {
             session.cancel(in: environment)
@@ -375,6 +454,9 @@ final class VoiceCallController: ObservableObject {
             finishListening()
         case .speaking, .thinking:
             // 手动按键也能打断（不只靠常听）。
+            if awaitingReply || session.isRunning || phase == .speaking {
+                didInterruptTurn = true
+            }
             stopPlayback()
             if phase == .thinking && session.isRunning {
                 discardCurrentTurn = true

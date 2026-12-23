@@ -47,7 +47,7 @@ struct MCPListView: View {
             } header: {
                 Text("已配置服务")
             } footer: {
-                Text("左滑可删除。启用的服务会向模型提供工具（工具集 mcp，可在「系统连接 → 模型可见性」一键隐藏）。工具由 iOS 直接调用服务端，不经过引擎。")
+                Text("左滑可删除。启用的服务会向模型提供工具（工具集 mcp，可在「系统连接 → 模型可见性」一键隐藏）。工具由 iOS 直接调用服务端，不经过引擎。未标注只读的工具调用前会先请你确认（依据服务端 readOnlyHint；未标注按需确认）。")
             }
 
             Section {
@@ -67,6 +67,12 @@ struct MCPListView: View {
                 } label: {
                     Label("从 JSON 导入", systemImage: "square.and.arrow.down")
                 }
+                Button {
+                    Task { await refresh() }
+                } label: {
+                    Label("刷新工具清单", systemImage: "arrow.clockwise")
+                }
+                .disabled(isRefreshing)
             }
 
             if isRefreshing {
@@ -209,6 +215,8 @@ struct MCPServerEditView: View {
     @State private var hasOAuth = false
     @State private var oauthBusy = false
     @State private var oauthMessage: String?
+    @State private var oauthClientId: String
+    @State private var oauthScope: String
 
     init(server: MCPServerConfig?, onFinished: @escaping () -> Void = {}) {
         self.existing = server
@@ -218,6 +226,8 @@ struct MCPServerEditView: View {
         _transport = State(initialValue: MCPServerConfig.normalizeTransport(server?.transport ?? MCPServerConfig.httpTransport))
         _enabled = State(initialValue: server?.enabled ?? true)
         _draftId = State(initialValue: server?.id ?? UUID().uuidString)
+        _oauthClientId = State(initialValue: server?.oauthClientId ?? "")
+        _oauthScope = State(initialValue: server?.oauthScope ?? "")
     }
 
     var body: some View {
@@ -266,6 +276,13 @@ struct MCPServerEditView: View {
             }
 
             Section {
+                TextField("OAuth 客户端 ID（可选，预注册）", text: $oauthClientId)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                TextField("Scope（可选，空格分隔）", text: $oauthScope)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+
                 Button {
                     Task { await runOAuthLogin() }
                 } label: {
@@ -299,7 +316,7 @@ struct MCPServerEditView: View {
                     Text(MCPOAuthStore.summary(serverId: draftId) ?? "已授权")
                         .foregroundStyle(c.success)
                 } else {
-                    Text("需要 OAuth 的 MCP 服务：点「OAuth 登录」走系统授权页（动态注册 + PKCE）。令牌只存本机钥匙串；服务端必须支持动态客户端注册。")
+                    Text("需要 OAuth 的 MCP 服务：点「OAuth 登录」走系统授权页（PKCE）。客户端 ID 留空则用动态客户端注册；服务端不支持动态注册时，填它的预注册客户端 ID（回调地址填 \(MCPOAuth.redirectURI)）。Scope 留空则用服务端声明的 scopes_supported。")
                 }
             }
 
@@ -339,9 +356,14 @@ struct MCPServerEditView: View {
                     } else {
                         ForEach(probedTools.prefix(30), id: \.name) { tool in
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(tool.name)
-                                    .font(.subheadline)
-                                    .foregroundStyle(c.textPrimary)
+                                HStack(spacing: 6) {
+                                    Text(tool.name)
+                                        .font(.subheadline)
+                                        .foregroundStyle(c.textPrimary)
+                                    Text(MCPToolBridge.requiresConfirmation(tool) ? "调用前确认" : "只读")
+                                        .font(.caption2)
+                                        .foregroundStyle(c.textTertiary)
+                                }
                                 if !tool.description.isEmpty {
                                     Text(tool.description)
                                         .font(.caption)
@@ -427,12 +449,16 @@ struct MCPServerEditView: View {
             noticeIsWarning = true
             return nil
         }
+        let clientId = oauthClientId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scope = oauthScope.trimmingCharacters(in: .whitespacesAndNewlines)
         return MCPServerConfig(
             id: draftId,
             name: MCPServerValidation.cleanName(name),
             url: MCPServerValidation.cleanURL(url),
             transport: MCPServerConfig.normalizeTransport(transport),
-            enabled: enabled
+            enabled: enabled,
+            oauthClientId: clientId.isEmpty ? nil : clientId,
+            oauthScope: scope.isEmpty ? nil : scope
         )
     }
 

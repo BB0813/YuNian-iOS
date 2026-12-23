@@ -271,10 +271,13 @@ struct MCPClient: Sendable {
     static func descriptor(from raw: [String: Any]) -> MCPToolDescriptor? {
         guard let name = (raw["name"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+        let annotations = raw["annotations"] as? [String: Any]
         return MCPToolDescriptor(
             name: name,
             description: (raw["description"] as? String) ?? "",
-            inputSchemaJson: normalizeInputSchema(raw["inputSchema"])
+            inputSchemaJson: normalizeInputSchema(raw["inputSchema"]),
+            readOnlyHint: annotations?["readOnlyHint"] as? Bool,
+            destructiveHint: annotations?["destructiveHint"] as? Bool
         )
     }
 

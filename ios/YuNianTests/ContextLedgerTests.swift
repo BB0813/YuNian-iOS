@@ -289,4 +289,14 @@ final class ContextLedgerTests: XCTestCase {
         XCTAssertEqual(ledger.toolLedger.perTool.first?.name, "emit_bubble")
         XCTAssertGreaterThan(ledger.toolSchemaShare, 0, "占比必须能算出来")
     }
+    /// 重启回读：收据带回落库的 v2 账本原文时，best 直接解码它（而不是从空 segments 重建）。
+    func testBestPrefersPersistedLedgerJsonAfterReload() {
+        var receipt = makeReceipt(toolsJson: nil)
+        receipt.segments = []
+        receipt.persistedLedgerJson = #"{"v":2}"#
+        let ledger = ContextLedger.best(receipt: receipt)
+        XCTAssertEqual(ledger.version, 2)
+        XCTAssertFalse(ledger.isLegacy)
+    }
+
 }

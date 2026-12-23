@@ -102,6 +102,11 @@ extension ContextLedger {
     ///
     /// 界面统一走这一个入口 —— 免得每个调用点各写一遍回落逻辑。
     static func best(receipt: TurnReceipt) -> ContextLedger {
+        // 重启后回读的收据：原文就是落库的 v2 账本，直接解码。
+        if let persisted = receipt.persistedLedgerJson,
+           let decoded = ContextLedger.decode(fragmentsJson: persisted) {
+            return decoded
+        }
         if let v2 = v2JSON(receipt: receipt),
            let decoded = ContextLedger.decode(fragmentsJson: v2) {
             return decoded

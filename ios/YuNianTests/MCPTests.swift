@@ -360,9 +360,32 @@ final class MCPTests: XCTestCase {
         XCTAssertEqual(entries[0].definition.description, "[MCP · Demo] 搜一下")
         XCTAssertTrue(entries[1].definition.description.contains("（无描述）"))
         XCTAssertEqual(entries[0].definition.toolsets, ["mcp"])
-        XCTAssertEqual(entries[0].definition.category, .custom)
+        XCTAssertEqual(entries[0].definition.category, .commerce, "没有 annotations 的工具默认需要确认")
         XCTAssertEqual(entries[0].definition.parametersJson, #"{"type":"object"}"#)
         XCTAssertTrue(entries[0].definition.available)
+    }
+
+    func testAnnotationsDecideConfirmation() {
+        let server = MCPServerConfig(id: "s1", name: "Demo", url: "https://d.example/mcp")
+        let tools: [String: [MCPToolDescriptor]] = ["s1": [
+            MCPToolDescriptor(name: "read", description: "", inputSchemaJson: #"{"type":"object"}"#,
+                              readOnlyHint: true, destructiveHint: false),
+            MCPToolDescriptor(name: "write", description: "", inputSchemaJson: #"{"type":"object"}"#,
+                              readOnlyHint: false, destructiveHint: nil),
+            MCPToolDescriptor(name: "odd", description: "", inputSchemaJson: #"{"type":"object"}"#,
+                              readOnlyHint: true, destructiveHint: true),
+        ]]
+        let entries = MCPToolBridge.makeEntries(servers: [server], toolsByServer: tools)
+        let byName = Dictionary(uniqueKeysWithValues: entries.map { ($0.tool.name, $0.definition.category) })
+        XCTAssertEqual(byName["read"], .custom, "明确只读 → 直接放行")
+        XCTAssertEqual(byName["write"], .commerce, "非只读 → 走写入确认")
+        XCTAssertEqual(byName["odd"], .commerce, "destructiveHint 优先级高于 readOnlyHint")
+        let parsed = MCPClient.descriptor(from: [
+            "name": "search", "inputSchema": ["type": "object"],
+            "annotations": ["readOnlyHint": true, "destructiveHint": false],
+        ])
+        XCTAssertEqual(parsed?.readOnlyHint, true)
+        XCTAssertEqual(parsed?.destructiveHint, false)
     }
 
     func testTwoServersWithSameToolGetDistinctNames() {
@@ -682,6 +705,46 @@ final class MCPTests: XCTestCase {
         let items = MCPOAuth.parseQueryItems(try XCTUnwrap(browser.lastAuthorizeURL))
         XCTAssertEqual(items["resource"], "https://mcp.example")
         XCTAssertEqual(items["scope"], "mcp:tools")
+    }
+
+    @MainActor
+    func testOAuthWithPreRegisteredClientSkipsRegistration() async throws {
+        let serverURL = URL(string: "https://mcp.example/mcp")!
+        var hitRegistration = false
+        let transport: MCPClient.Transport = { request in
+            let url = request.url!.absoluteString
+            var payload: [String: Any] = [:]
+            switch (request.httpMethod ?? "GET", url) {
+            case ("GET", "https://mcp.example/.well-known/oauth-protected-resource/mcp"):
+                payload = ["resource": "https://mcp.example",
+                           "authorization_servers": ["https://auth.example"]]
+            case ("GET", "https://auth.example/.well-known/oauth-authorization-server"):
+                payload = ["authorization_endpoint": "https://auth.example/authorize",
+                           "token_endpoint": "https://auth.example/token"]
+            case ("POST", "https://auth.example/token"):
+                let body = String(data: request.httpBody ?? Data(), encoding: .utf8) ?? ""
+                payload = body.contains("client_id=pre-registered")
+                    ? ["access_token": "at-pre", "expires_in": 3600, "token_type": "Bearer"]
+                    : ["error": "invalid_client"]
+            default:
+                hitRegistration = true
+                payload = ["error": "unexpected"]
+            }
+            let data = try! JSONSerialization.data(withJSONObject: payload)
+            let status = payload["error"] == nil ? 200 : 400
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Content-Type": "application/json"])!
+            return (data, response)
+        }
+        let server = MCPServerConfig(id: "s-pre", name: "Pre", url: serverURL.absoluteString,
+                                     oauthClientId: "pre-registered", oauthScope: "read write")
+        let browser = MockBrowser()
+        let tokens = try await MCPOAuth.login(server: server, transport: transport, browser: browser) { _, _ in }
+        XCTAssertEqual(tokens.accessToken, "at-pre")
+        XCTAssertFalse(hitRegistration, "有预注册 client_id 时不得调用动态注册")
+        let items = MCPOAuth.parseQueryItems(try XCTUnwrap(browser.lastAuthorizeURL))
+        XCTAssertEqual(items["client_id"], "pre-registered")
+        XCTAssertEqual(items["scope"], "read write", "手填 scope 优先于 scopes_supported")
     }
 
 }

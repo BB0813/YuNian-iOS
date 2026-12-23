@@ -321,9 +321,15 @@ enum MCPOAuth {
         // 1. 受保护资源元数据（没有就退回：把服务地址的 origin 当 issuer）
         let resource = await discoverProtectedResource(serverURL: serverURL, transport: transport)
         let resourceIndicator = resource?.resource ?? serverURL.absoluteString
-        let scopeValue = (resource?.scopesSupported?.isEmpty == false)
-            ? resource?.scopesSupported?.joined(separator: " ")
-            : nil
+        let configuredScope = (server.oauthScope ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let scopeValue: String?
+        if !configuredScope.isEmpty {
+            scopeValue = configuredScope
+        } else if let scopes = resource?.scopesSupported, !scopes.isEmpty {
+            scopeValue = scopes.joined(separator: " ")
+        } else {
+            scopeValue = nil
+        }
         var issuer: URL?
         if let first = resource?.authorizationServers.first {
             issuer = first
@@ -339,11 +345,18 @@ enum MCPOAuth {
             throw MCPError.invalidResponse("没有找到 OAuth 授权服务器元数据（/.well-known/oauth-authorization-server）")
         }
 
-        // 3. 动态客户端注册
-        guard let registrationEndpoint = metadata.registrationEndpoint else {
-            throw MCPError.invalidResponse("该授权服务器不支持动态客户端注册，暂时无法一键登录")
+        // 3. 客户端 ID：配置里填了预注册 client_id 就跳过动态注册（第 292 轮），
+        //    否则走 RFC 7591 动态客户端注册。
+        let configuredClientId = (server.oauthClientId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let clientId: String
+        if !configuredClientId.isEmpty {
+            clientId = configuredClientId
+        } else {
+            guard let registrationEndpoint = metadata.registrationEndpoint else {
+                throw MCPError.invalidResponse("该授权服务器不支持动态客户端注册：请在编辑页填写预注册的 OAuth 客户端 ID")
+            }
+            clientId = try await registerClient(registrationEndpoint: registrationEndpoint, transport: transport)
         }
-        let clientId = try await registerClient(registrationEndpoint: registrationEndpoint, transport: transport)
 
         // 4. 授权码 + PKCE
         let pkce = makePKCE()

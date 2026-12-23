@@ -17,6 +17,21 @@ import os
 ///   所以这里按"一次说一句"设计，不追求实时听写整段。
 /// - 中文识别质量取决于设备是否装了对应语言包；没装时 `onDevice` 会失败，
 ///   这里会自动回落到联网识别（前提是用户允许）。
+/// 音频线程与主线程共用的静音开关（第 292 轮：语音通话的「静音」按钮）。
+private final class SpeechMuteFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var muted = false
+
+    func set(_ value: Bool) {
+        lock.lock(); muted = value; lock.unlock()
+    }
+
+    var isMuted: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return muted
+    }
+}
+
 @MainActor
 final class SpeechTranscriber: NSObject, ObservableObject {
 
@@ -42,6 +57,8 @@ final class SpeechTranscriber: NSObject, ObservableObject {
     private let engine = AVAudioEngine()
     private var hasTap = false
     private let log = Logger(subsystem: "com.yunian.ai", category: "speech")
+    /// 通话静音：为 true 时 tap 不再往识别请求里塞音频（等于把麦克风静音，引擎照常跑）。
+    private let muteFlag = SpeechMuteFlag()
 
     /// 用户已在 `start()` 的权限回调返回前要求停止（第 276 轮语音对话暴露的竞态）。
     ///
@@ -124,8 +141,9 @@ final class SpeechTranscriber: NSObject, ObservableObject {
             return
         }
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            guard let self, !self.muteFlag.isMuted else { return }
             request.append(buffer)
-            self?.updateLevel(from: buffer)
+            self.updateLevel(from: buffer)
         }
         hasTap = true
 
@@ -187,6 +205,11 @@ final class SpeechTranscriber: NSObject, ObservableObject {
             state = .idle
         }
         return transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 设置静音（第 292 轮）：只停送音频，不停识别引擎；取消静音后继续。
+    func setMuted(_ muted: Bool) {
+        muteFlag.set(muted)
     }
 
     /// 取消（丢弃已识别内容）。

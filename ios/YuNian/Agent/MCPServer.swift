@@ -19,9 +19,13 @@ struct MCPServerConfig: Codable, Equatable, Identifiable, Sendable {
     var id: String
     var name: String
     var url: String
-    /// 目前只有 `"http"`（Streamable HTTP）。
+    /// 目前只有 `"http"`（Streamable HTTP）或 `"sse"`（旧版 HTTP+SSE）。
     var transport: String
     var enabled: Bool
+    /// OAuth 预注册客户端 ID（第 292 轮）。留空 = 走动态客户端注册；填了则跳过 DCR。
+    var oauthClientId: String? = nil
+    /// OAuth scope 覆盖（空格分隔）。留空 = 用受保护资源元数据里的 `scopes_supported`。
+    var oauthScope: String? = nil
 
     static let httpTransport = "http"
     /// 旧版 HTTP+SSE（协议 2024-11-05）。
@@ -41,12 +45,16 @@ struct MCPServerConfig: Codable, Equatable, Identifiable, Sendable {
          name: String,
          url: String,
          transport: String = MCPServerConfig.httpTransport,
-         enabled: Bool = true) {
+         enabled: Bool = true,
+         oauthClientId: String? = nil,
+         oauthScope: String? = nil) {
         self.id = id
         self.name = name
         self.url = url
         self.transport = transport
         self.enabled = enabled
+        self.oauthClientId = oauthClientId
+        self.oauthScope = oauthScope
     }
 }
 
@@ -56,6 +64,10 @@ struct MCPToolDescriptor: Codable, Equatable, Sendable {
     var description: String
     /// 已归一化的 JSON Schema 字符串（保证是一个 JSON 对象）。
     var inputSchemaJson: String
+    /// MCP tool annotations（2025-03-26）：服务端声明只读 / 破坏性提示。
+    /// 旧缓存里没有这两个字段 → 解码为 nil → 按「非只读、需确认」处理（安全默认）。
+    var readOnlyHint: Bool? = nil
+    var destructiveHint: Bool? = nil
 }
 
 /// MCP 配置的校验与归一化（纯函数，便于单测）。

@@ -12,9 +12,12 @@ struct VoiceCallView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dismiss) private var dismiss
 
+    /// 挂断时回调：true = 本次通话打断过正在生成的回复（聊天页据此提示「已打断」）。
+    var onEnded: (Bool) -> Void = { _ in }
     @StateObject private var controller: VoiceCallController
 
-    init(companionId: Int64, environment: AppEnvironment) {
+    init(companionId: Int64, environment: AppEnvironment, onEnded: @escaping (Bool) -> Void = { _ in }) {
+        self.onEnded = onEnded
         _controller = StateObject(
             wrappedValue: VoiceCallController(companionId: companionId, environment: environment)
         )
@@ -27,14 +30,14 @@ struct VoiceCallView: View {
 
             VStack(spacing: 0) {
                 header(c)
-                Spacer(minLength: YNTheme.Space.lg)
+                Spacer(minLength: YNTheme.Space.sm)
                 transcriptArea(c)
-                Spacer(minLength: YNTheme.Space.lg)
+                Spacer(minLength: YNTheme.Space.sm)
                 controls(c)
             }
             .padding(.horizontal, YNTheme.Space.xl)
-            .padding(.top, YNTheme.Space.xxl)
-            .padding(.bottom, YNTheme.Space.lg)
+            .padding(.top, YNTheme.Space.md)
+            .padding(.bottom, YNTheme.Space.sm)
         }
         .onAppear { controller.start() }
         .onDisappear { controller.stop() }
@@ -45,9 +48,9 @@ struct VoiceCallView: View {
     private func header(_ c: YNTheme.Palette) -> some View {
         VStack(spacing: YNTheme.Space.sm) {
             Image(systemName: "person.fill")
-                .font(.largeTitle)
+                .font(.title)
                 .foregroundStyle(c.accent)
-                .frame(width: 84, height: 84)
+                .frame(width: 64, height: 64)
                 .background(c.accentSoft, in: Circle())
                 .accessibilityHidden(true)
 
@@ -55,10 +58,11 @@ struct VoiceCallView: View {
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(c.textPrimary)
 
-            Text(phaseTitle)
+            Text("\(VoiceCallController.formatDuration(controller.callDurationSeconds)) · \(phaseTitle)")
                 .font(.subheadline)
                 .foregroundStyle(c.textSecondary)
-                .accessibilityLabel("通话状态：\(phaseTitle)")
+                .monospacedDigit()
+                .accessibilityLabel("通话状态：\(phaseTitle)，已通话 \(VoiceCallController.formatDuration(controller.callDurationSeconds))")
         }
     }
 
@@ -87,7 +91,7 @@ struct VoiceCallView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, YNTheme.Space.sm)
             }
-            .frame(maxHeight: 220)
+            .frame(maxHeight: 110)
             .scrollIndicators(.hidden)
         }
     }
@@ -118,34 +122,63 @@ struct VoiceCallView: View {
     // MARK: - 底部按钮
 
     private func controls(_ c: YNTheme.Palette) -> some View {
-        VStack(spacing: YNTheme.Space.lg) {
-            Button {
-                controller.toggleTalk()
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(micFill(c))
-                        .frame(width: 84, height: 84)
-                    if controller.phase == .thinking {
-                        ProgressView()
-                            .controlSize(.large)
-                    } else {
-                        Image(systemName: micSymbol)
-                            .font(.title)
-                            .foregroundStyle(micIcon(c))
-                    }
+        VStack(spacing: YNTheme.Space.md) {
+            // 第 292 轮：主麦克风居中，静音与扬声器/听筒分列两侧（横向排布，避免挤压纵向空间）
+            HStack(spacing: 36) {
+                sideControlButton(
+                    symbol: controller.isMuted ? "mic.slash.fill" : "mic.fill",
+                    title: controller.isMuted ? "取消静音" : "静音",
+                    tint: controller.isMuted ? c.danger : c.textPrimary,
+                    background: controller.isMuted ? c.fill : c.surface,
+                    accessibility: controller.isMuted ? "取消静音" : "静音"
+                ) {
+                    controller.isMuted.toggle()
                 }
-                .frame(minWidth: YNTheme.Size.hitTarget, minHeight: YNTheme.Size.hitTarget)
-                .contentShape(Circle())
+
+                Button {
+                    controller.toggleTalk()
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(micFill(c))
+                            .frame(width: 84, height: 84)
+                        if controller.phase == .thinking {
+                            ProgressView()
+                                .controlSize(.large)
+                        } else {
+                            Image(systemName: micSymbol)
+                                .font(.title)
+                                .foregroundStyle(micIcon(c))
+                        }
+                    }
+                    .frame(minWidth: YNTheme.Size.hitTarget, minHeight: YNTheme.Size.hitTarget)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(controller.phase == .thinking)
+                .accessibilityLabel(micTitle)
+                .accessibilityHint("通话中：点一下开始说话，再点一下说完；正在朗读时点一下可打断")
+
+                sideControlButton(
+                    symbol: controller.isSpeakerOn ? "speaker.wave.2.fill" : "phone.fill",
+                    title: controller.isSpeakerOn ? "扬声器" : "听筒",
+                    tint: c.accent,
+                    background: c.surface,
+                    accessibility: controller.isSpeakerOn ? "当前扬声器，点按切到听筒" : "当前听筒，点按切到扬声器"
+                ) {
+                    controller.toggleSpeaker()
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(controller.phase == .thinking)
-            .accessibilityLabel(micTitle)
-            .accessibilityHint("通话中：点一下开始说话，再点一下说完；正在朗读时点一下可打断")
 
             Text(micTitle)
                 .font(.footnote)
                 .foregroundStyle(c.textSecondary)
+
+            if !controller.routeName.isEmpty {
+                Text("当前输出：\(controller.routeName)")
+                    .font(.caption2)
+                    .foregroundStyle(c.textTertiary)
+            }
 
             Toggle(isOn: $controller.isContinuous) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -165,14 +198,16 @@ struct VoiceCallView: View {
             .accessibilityHint("打开后每轮读完会自动回到在听；关闭则每次说话都要点麦克风")
 
             Button {
+                let interrupted = controller.didInterruptTurn
                 controller.stop()
+                onEnded(interrupted)
                 dismiss()
             } label: {
-                VStack(spacing: 6) {
+                VStack(spacing: 4) {
                     Image(systemName: "phone.down.fill")
                         .font(.title3)
                         .foregroundStyle(c.onAccent)
-                        .frame(width: 60, height: 60)
+                        .frame(width: 56, height: 56)
                         .background(c.danger, in: Circle())
                     Text("挂断")
                         .font(.footnote)
@@ -184,6 +219,28 @@ struct VoiceCallView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("挂断")
         }
+    }
+
+    /// 主按钮两侧的小控制（静音 / 扬声器-听筒）。
+    private func sideControlButton(symbol: String, title: String, tint: Color,
+                                   background: Color, accessibility: String,
+                                   action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.title3)
+                    .foregroundStyle(tint)
+                    .frame(width: 48, height: 48)
+                    .background(background, in: Circle())
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(YNTheme.palette(scheme).textSecondary)
+            }
+            .frame(minWidth: YNTheme.Size.hitTarget, minHeight: YNTheme.Size.hitTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibility)
     }
 
     private var micTitle: String {

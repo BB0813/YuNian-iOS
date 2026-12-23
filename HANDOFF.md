@@ -15,10 +15,10 @@
 | 项 | 状态 |
 |---|---|
 | 仓库 | `github.com/YueYingQingMeng/YuNian-iOS`，main 分支 |
-| 最新提交 | 见 `git log -1`（`7a8fe9e`：MCP 第二期 + 语音通话进阶 + Beta 7；之前 `9410fb5` MCP / 语音通话初版） |
+| 最新提交 | 见 `git log -1`（第 292 轮：MCP 确认 / 预注册 OAuth / 通话计时静音扬声器 / 角色页对话回顾；`7a8fe9e` Beta 7） |
 | 构建 | ✅ 模拟器 + 真机（无签名）都通过 |
 | Rust 测试 | 216 项全过 |
-| iOS 测试 | 922 项全过（73 个测试文件） |
+| iOS 测试 | 926 项全过（73 个测试文件） |
 | 本地关卡 | 35 项全过 |
 | CI | 4 个 job（`4b0a678` 全绿）。⚠️ 2026-12-22 晚 macos-26 runner 紧张时，排队满 15 分钟会被 GitHub 取消 —— 遇到 `cancelled` 且没有 runner 名，直接 `gh run rerun <id> --failed` 重跑即可 |
 
@@ -95,7 +95,8 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 | `615924b` | **Beta 6（1.0.0 (6)）** + 我 → 关于 → 意见反馈 |
 | `eba63b8` | FEATURES 状态核对（群聊 / 快捷指令 / 主动留言 / 删除会话）；NEXT-AGENT.md 收敛为 Aru 参考索引 |
 | `9410fb5` | **B10 MCP 设置**（第 289 轮：Streamable HTTP 客户端 + `mcp__<服务>__<工具>` 桥接 + 「我 → AI 能力 → MCP 服务」）与 **B4 语音通话**（第 290 轮：全屏通话页，流式按句朗读 + 打断） |
-| 本轮 | 自查修复：旧版 SSE 握手失败关闭长连接；旧版 SSE 工具调用失败不盲目重试（防副作用重复）；打断窗口期丢弃迟到回复；OAuth 补 RFC 8707 `resource` 与 `scopes_supported` |
+| 本轮（第 292 轮） | MCP 第三期（工具写入确认 / 预注册 OAuth 客户端 + scope / 刷新工具清单）；通话体验（计时 / 静音 / 扬声器-听筒 / 打断提示）；角色页新增技能、对话回顾（含持久化 v2 账本回读修复）；`e9aef3c` 自查加固 |
+| 自查修复 | 旧版 SSE 握手失败关闭长连接；旧版 SSE 工具调用失败不盲目重试（防副作用重复）；打断窗口期丢弃迟到回复；OAuth 补 RFC 8707 `resource` 与 `scopes_supported` |
 | `7a8fe9e` | **MCP 第二期**（第 291 轮：旧版 HTTP+SSE / OAuth 2.1 + PKCE / JSON 导入与格式适配层）与 **语音通话进阶**（持续对话 / 全双工打断 / 回声消除 / 后台音频 / 系统中断）；**Beta 7（1.0.0 (7)）** |
 
 ### 其他大块功能（12-04 之前已做，接手时不要重复做）
@@ -141,8 +142,8 @@ Aru 研究材料在 `/Users/coldbreeze/Dev/Aru-study/`（2.6GB）。
 
 | 项 | 状态 / 阻塞原因 | 能不能解 |
 |---|---|---|
-| **B4 语音通话** | ✅ 已完成（第 290–291 轮）：`⋯ → 语音通话`；按键说话 + 流式按句朗读 + **持续对话 / 全双工打断 / 回声消除（.voiceChat + setVoiceProcessingEnabled）/ 后台音频 / 系统中断处理**。待真机听感与 AEC 实测 | 真机复核 |
-| **B10 MCP 设置** | ✅ 已完成（第 289–291 轮）：Streamable HTTP + **旧版 HTTP+SSE**、**OAuth 2.1（DCR + PKCE + 刷新）**、**JSON 导入与格式适配层**、工具进 `AgentToolHost`、令牌/授权进钥匙串、缓存 `mcp.tools.<id>`。**没做**OAuth 客户端凭据模式 / 预注册 client_id 手填 | Android 格式到了改适配器即可 |
+| **B4 语音通话** | ✅ 已完成（第 290–292 轮）：`⋯ → 语音通话`；按键说话 + 流式按句朗读 + **持续对话 / 全双工打断 / 回声消除（.voiceChat + setVoiceProcessingEnabled）/ 后台音频 / 系统中断处理 / 计时 / 静音 / 扬声器-听筒切换 / 打断提示**。待真机听感与 AEC 实测 | 真机复核 |
+| **B10 MCP 设置** | ✅ 已完成（第 289–292 轮）：Streamable HTTP + **旧版 HTTP+SSE**、**OAuth 2.1（DCR + PKCE + 刷新 + 预注册 client_id / scope 手填）**、**JSON 导入与适配层**、**非只读工具写入前确认（annotations）**、刷新工具清单、令牌/授权进钥匙串、缓存 `mcp.tools.<id>`。**没做**OAuth 客户端凭据模式 | Android 格式到了改适配器即可 |
 | **C2 桌面小组件** | 需要 App Group（免费签名不支持） | 用户已说不管 |
 | **C5 分享扩展** | 同上 | 用户已说不管 |
 | **C6 iCloud 备份** | 需要付费 entitlement | 用户已说不管 |

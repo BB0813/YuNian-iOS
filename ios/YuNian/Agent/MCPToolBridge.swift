@@ -164,6 +164,15 @@ enum MCPToolBridge {
         let definition: ToolDefinition
     }
 
+    /// 第 292 轮：根据 MCP `annotations` 决定调用前是否要用户确认。
+    ///
+    /// 只有服务端**明确声明** `readOnlyHint: true` 且没有 `destructiveHint: true` 才直接放行；
+    /// 没有标注的工具按「需要确认」处理 —— 外部工具可能写文件/发消息/花钱，宁可不替用户做主。
+    static func requiresConfirmation(_ tool: MCPToolDescriptor) -> Bool {
+        if tool.destructiveHint == true { return true }
+        return tool.readOnlyHint != true
+    }
+
     static func makeEntries(servers: [MCPServerConfig],
                             toolsByServer: [String: [MCPToolDescriptor]]) -> [Entry] {
         var pairs: [(server: MCPServerConfig, tool: MCPToolDescriptor)] = []
@@ -181,7 +190,7 @@ enum MCPToolBridge {
                 name: name,
                 description: "[MCP · \(pair.server.name)] \(summary)",
                 parametersJson: pair.tool.inputSchemaJson,
-                category: .custom,
+                category: requiresConfirmation(pair.tool) ? .commerce : .custom,
                 toolsets: ["mcp"],
                 available: true
             )
