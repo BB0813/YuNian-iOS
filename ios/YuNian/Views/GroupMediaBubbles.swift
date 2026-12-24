@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import AVFoundation
 
 /// 群聊里的表情气泡。
 ///
@@ -118,5 +119,106 @@ struct GroupImageBubble: View {
         }
         data = raw
         image = loaded
+    }
+}
+
+/// 群聊里的语音气泡（第 293 轮，群内语音消息）。
+///
+/// 与单聊 `ChatView.audioBubble` 同一套观感：宽度随时长增长、播放时图标变暂停、
+/// 进度细线跟着走；播放器共用 `VoiceMessagePlayer`，同一时刻只播一条。
+///
+/// 数据来源同样是 `message_bodies.linkString`，经 `AppPaths.attachmentURL(forLink:)`
+/// 解析 —— 与图片、与单聊的装载路径只有这一份规则。
+///
+/// 文件读不到时**保留 `[语音]` 占位并说明原因**：一条无声的空气泡比占位更困惑。
+struct GroupAudioBubble: View {
+
+    let messageId: Int64
+    let link: String
+    let colors: YNTheme.Palette
+    let isUser: Bool
+    @ObservedObject var voicePlayer: VoiceMessagePlayer
+
+    @State private var url: URL?
+    @State private var duration: TimeInterval?
+    @State private var missing = false
+
+    /// 群聊消息的库行 id 是 Int64，用带前缀的字符串当播放器键，
+    /// 与单聊的 UUID 键不会撞。
+    private var playerKey: String { "group-\(messageId)" }
+    private var isPlaying: Bool { voicePlayer.playingKey == playerKey }
+
+    var body: some View {
+        Group {
+            if let url {
+                audioButton(url: url)
+            } else if missing {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(MessageProtocol.audioFallbackText)
+                        .font(.body)
+                        .foregroundStyle(isUser ? colors.onAccent : colors.textPrimary)
+                    Text("语音文件不在这台设备上（iCloud 未下载或被清理）")
+                        .font(.caption2)
+                        .foregroundStyle(colors.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .task(id: link) { load() }
+    }
+
+    private func audioButton(url: URL) -> some View {
+        let seconds = max(1, Int((duration ?? 0).rounded()))
+        let width = min(200, 62 + CGFloat(min(seconds, 60)) * 2.3)
+        let tint = isUser ? colors.onAccent : colors.accent
+
+        return Button {
+            voicePlayer.toggle(key: playerKey, url: url)
+        } label: {
+            HStack(spacing: YNTheme.Space.sm) {
+                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(tint)
+
+                ZStack(alignment: .leading) {
+                    Capsule().fill(tint.opacity(0.22)).frame(height: 3)
+                    if isPlaying {
+                        GeometryReader { geo in
+                            Capsule()
+                                .fill(tint)
+                                .frame(width: geo.size.width * voicePlayer.progress, height: 3)
+                        }
+                        .frame(height: 3)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+
+                Text("\(seconds)\u{2033}")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(tint.opacity(0.85))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(width: width)
+            .background(isUser ? colors.userBubble : colors.surface,
+                        in: RoundedRectangle(cornerRadius: YNTheme.Radius.bubble,
+                                             style: .continuous))
+            .ynElevation(isUser ? YNTheme.Elevation.card : YNTheme.Elevation.bubble)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("语音消息 \(seconds) 秒")
+    }
+
+    private func load() {
+        guard let resolved = AppPaths.attachmentURL(forLink: link),
+              FileManager.default.fileExists(atPath: resolved.path) else {
+            url = nil
+            missing = true
+            return
+        }
+        url = resolved
+        duration = (try? AVAudioPlayer(contentsOf: resolved))?.duration
+        missing = false
     }
 }

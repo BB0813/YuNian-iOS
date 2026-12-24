@@ -23,6 +23,9 @@ enum GroupBubble: Equatable {
     case sticker(entryId: Int64)
     /// 图片。`link` 是 `message_bodies.linkString`（文件名或绝对路径）。
     case image(link: String, caption: String)
+    /// 语音（第 293 轮，群内语音消息）。`link` 同图片，是附件文件名或绝对路径；
+    /// 时长不在这里算 —— 文件是否可读是视图的事（与图片同一原则）。
+    case audio(link: String)
 
     /// 一条库行的形态。
     ///
@@ -32,6 +35,8 @@ enum GroupBubble: Equatable {
     /// 2. 再认图片 —— `type == IMAGE` 且 `linkString` 非空才算真图片；
     ///    `linkString` 空了（旧行、备份丢文件）就退回文字，
     ///    正文用 `[图片]` 占位 —— 一个没有任何内容的空气泡比占位更让人困惑。
+    /// 3. 再认语音 —— `type == AUDIO` 且 `linkString` 非空才算；
+    ///    文件引用丢了同样退回 `[语音]` 文字占位。
     static func classify(_ row: MessageRepository.HistoryRow) -> GroupBubble {
         if let entryId = MessageProtocol.stickerEntryId(from: row.content) {
             return .sticker(entryId: entryId)
@@ -44,6 +49,13 @@ enum GroupBubble: Equatable {
             }
             return .text(caption)
         }
+        if row.type.uppercased() == MessageProtocol.audioType {
+            if let link = row.linkString,
+               !link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return .audio(link: link)
+            }
+            return .text(MessageProtocol.audioFallbackText)
+        }
         let trimmed = row.content.trimmingCharacters(in: .whitespacesAndNewlines)
         // 空正文在群聊里没有任何渲染物 —— 会给出一条**看不见的气泡**。
         // 这不该发生，但真发生了要能看出「这里本来有一条消息」。
@@ -52,4 +64,35 @@ enum GroupBubble: Equatable {
 
     /// 正文为空时的替代文字。
     static let emptyTextFallback = "（这条消息内容为空）"
+}
+
+/// 群聊消息删除（B：多选删除的共用逻辑，抽出来便于单测）。
+///
+/// 删一条群消息要连带三样东西，漏掉哪一样都不报错、只会慢慢坏：
+/// 1. 库行 + 正文 + FTS（`MessageRepository.delete` 负责，顺序敏感）；
+/// 2. 同一回合的 REASONING 行（否则重启后思考过程可能挂到下一轮）；
+/// 3. 附件文件（只删库行会留下永不引用的孤儿文件）。
+enum GroupMessageDeletion {
+
+    /// 删除一条群消息并清理附件。返回是否删掉了库行。
+    @discardableResult
+    static func delete(row: MessageRepository.HistoryRow,
+                       repository: MessageRepository) -> Bool {
+        // 删除前先记下附件路径：库行删掉后就查不到了。
+        let attachmentLink = (try? repository.attachmentLink(messageId: row.messageId)) ?? nil
+        do {
+            try repository.delete(messageId: row.messageId)
+            if let turnId = row.turnId {
+                try? repository.deleteByTurn(turnId: turnId,
+                                             type: MessageProtocol.reasoningType)
+            }
+            if let attachmentLink,
+               let url = AppPaths.attachmentURL(forLink: attachmentLink) {
+                try? FileManager.default.removeItem(at: url)
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
 }

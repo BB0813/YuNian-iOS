@@ -40,6 +40,19 @@ enum MessageProtocol {
     /// 以及会话列表预览里那种只剩文字的位置。
     static let imageFallbackText = "[图片]"
 
+    /// 语音消息的 `messages.type`（与 Android `MessageType.AUDIO.serialName` 一致）。
+    static let audioType = "AUDIO"
+
+    /// 思考过程消息的 `messages.type`（不是可见气泡，随助手回合清理）。
+    ///
+    /// 与 `ChatSession.reasoningType` 同值：那边是 `@MainActor` 类的成员，
+    /// 这里的 nonisolated 纯函数（群聊删除）读不到它。字面量契约关卡要求
+    /// `ChatSession` 里保留字面量 `"REASONING"`，两处改动必须同步。
+    static let reasoningType = "REASONING"
+
+    /// 语音消息文件缺失时的占位文字。
+    static let audioFallbackText = "[语音]"
+
     /// 图片消息能显示的文字：有配文用配文，没有用占位。
     static func imageText(caption: String) -> String {
         let trimmed = caption.trimmingCharacters(in: .whitespacesAndNewlines)

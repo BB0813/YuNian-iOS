@@ -15,10 +15,10 @@
 | 项 | 状态 |
 |---|---|
 | 仓库 | `github.com/YueYingQingMeng/YuNian-iOS`，main 分支 |
-| 最新提交 | 见 `git log -1`（Beta 8 / 第 293 轮：MCP OAuth 手填端点 / 客户端凭据 / 令牌刷新；对话回顾分组 / 搜索 / 跳原消息） |
+| 最新提交 | 见 `git log -1`（第 294 轮：群聊写入确认卡 / 群内语音消息 / 多选删除；MCP 单个工具启用禁用） |
 | 构建 | ✅ 模拟器 + 真机（无签名）都通过 |
 | Rust 测试 | 216 项全过 |
-| iOS 测试 | 932 项全过（74 个测试文件） |
+| iOS 测试 | 941 项全过（74 个测试文件） |
 | 本地关卡 | 35 项全过 |
 | CI | 4 个 job（`4b0a678` 全绿）。⚠️ 2026-12-22 晚 macos-26 runner 紧张时，排队满 15 分钟会被 GitHub 取消 —— 遇到 `cancelled` 且没有 runner 名，直接 `gh run rerun <id> --failed` 重跑即可 |
 
@@ -50,7 +50,7 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 cd ios && xcodegen generate
 xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
   -destination 'platform=iOS Simulator,name=iPhone 18 Pro' \
-  CODE_SIGNING_ALLOWED=NO                   # 期望：878 passed
+  CODE_SIGNING_ALLOWED=NO                   # 期望：941 passed
 ```
 
 ### 环境注意
@@ -99,6 +99,7 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 | 第 292 轮 | MCP 第三期（工具写入确认 / 预注册 OAuth 客户端 + scope / 刷新工具清单）；通话体验（计时 / 静音 / 扬声器-听筒 / 打断提示）；角色页新增技能、对话回顾（含持久化 v2 账本回读修复）；`e9aef3c` 自查加固 |
 | 自查修复 | 旧版 SSE 握手失败关闭长连接；旧版 SSE 工具调用失败不盲目重试（防副作用重复）；打断窗口期丢弃迟到回复；OAuth 补 RFC 8707 `resource` 与 `scopes_supported` |
 | `7a8fe9e` | **MCP 第二期**（第 291 轮：旧版 HTTP+SSE / OAuth 2.1 + PKCE / JSON 导入与格式适配层）与 **语音通话进阶**（持续对话 / 全双工打断 / 回声消除 / 后台音频 / 系统中断）；**Beta 7（1.0.0 (7)）** |
+| 第 294 轮 | 群聊 ABC：写入确认卡（保留成员 `ChatSession` + 剩余队列，批准/拒绝后重跑并继续该轮，离页 fail-closed）；群内语音消息（复用 `VoiceRecorder` / `VoiceRecordBar` / `GroupAudioBubble` + `VoiceMessagePlayer` 字符串键）；群聊多选删除（库行 + 同回合 REASONING + 附件 + FTS）；MCP 单个工具启用/禁用（`app_meta.mcp.disabled_tools.<serverId>`，装配前过滤并注销 handler，列表徽标显示启用/总数） |
 
 ### 其他大块功能（12-04 之前已做，接手时不要重复做）
 

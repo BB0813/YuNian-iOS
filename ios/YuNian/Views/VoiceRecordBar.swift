@@ -177,16 +177,28 @@ struct VoiceRecordBar: View {
 @MainActor
 final class VoiceMessagePlayer: NSObject, ObservableObject {
 
-    /// 正在播放的消息 id（nil = 没在播）
-    @Published private(set) var playingId: UUID?
+    /// 正在播放的消息键（nil = 没在播）。
+    ///
+    /// 用字符串而不是 UUID：单聊消息 id 是 UUID，群聊库行 id 是 Int64
+    /// （`HistoryRow.messageId`）。两边共用同一个播放器，键必须能同时装下两者。
+    @Published private(set) var playingKey: String?
     @Published private(set) var progress: CGFloat = 0
+
+    /// 正在播放的单聊消息 id（兼容单聊 `ChatView` 的读法）。
+    var playingId: UUID? { playingKey.flatMap(UUID.init(uuidString:)) }
 
     private var player: AVAudioPlayer?
     private var progressTimer: Timer?
     private let log = Logger(subsystem: "com.yunian.ai", category: "voice.player")
 
+    /// 单聊入口：消息 id 是 UUID。
     func toggle(messageId: UUID, url: URL) {
-        if playingId == messageId {
+        toggle(key: messageId.uuidString, url: url)
+    }
+
+    /// 群聊入口（也供单聊底层复用）：任意稳定键。
+    func toggle(key: String, url: URL) {
+        if playingKey == key {
             stop()
             return
         }
@@ -206,7 +218,7 @@ final class VoiceMessagePlayer: NSObject, ObservableObject {
             player.prepareToPlay()
             player.play()
             self.player = player
-            playingId = messageId
+            playingKey = key
             startProgress()
         } catch {
             log.error("play failed: \(error.localizedDescription, privacy: .public)")
@@ -219,7 +231,7 @@ final class VoiceMessagePlayer: NSObject, ObservableObject {
         player = nil
         progressTimer?.invalidate()
         progressTimer = nil
-        playingId = nil
+        playingKey = nil
         progress = 0
         try? AVAudioSession.sharedInstance().setActive(false,
             options: .notifyOthersOnDeactivation)

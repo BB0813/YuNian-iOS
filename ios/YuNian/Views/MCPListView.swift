@@ -12,6 +12,8 @@ struct MCPListView: View {
 
     @State private var servers: [MCPServerConfig] = []
     @State private var toolCounts: [String: Int] = [:]
+    /// 每个服务里被用户逐个关闭的工具数（C：工具粒度开关）。
+    @State private var disabledCounts: [String: Int] = [:]
     @State private var isRefreshing = false
     @State private var notice: String?
     @State private var noticeIsWarning = false
@@ -47,7 +49,7 @@ struct MCPListView: View {
             } header: {
                 Text("已配置服务")
             } footer: {
-                Text("左滑可删除。启用的服务会向模型提供工具（工具集 mcp，可在「系统连接 → 模型可见性」一键隐藏）。工具由 iOS 直接调用服务端，不经过引擎。未标注只读的工具调用前会先请你确认（依据服务端 readOnlyHint；未标注按需确认）。")
+                Text("左滑可删除。启用的服务会向模型提供工具（工具集 mcp，可在「系统连接 → 模型可见性」一键隐藏）；进入服务可逐个启用/禁用工具。工具由 iOS 直接调用服务端，不经过引擎。未标注只读的工具调用前会先请你确认（依据服务端 readOnlyHint；未标注按需确认）。")
             }
 
             Section {
@@ -102,11 +104,14 @@ struct MCPListView: View {
 
     private func row(_ server: MCPServerConfig, colors c: YNTheme.Palette) -> some View {
         let count = toolCounts[server.id] ?? 0
+        let disabled = disabledCounts[server.id] ?? 0
         let badge: String
         if !server.enabled {
             badge = "已停用"
         } else if count > 0 {
-            badge = "\(count) 个工具"
+            // 有工具被逐个关闭时显示「启用数/总数」—— 只说总数会让用户
+            // 以为关掉的工具还在给模型用。
+            badge = disabled > 0 ? "\(count - disabled)/\(count) 个工具" : "\(count) 个工具"
         } else {
             badge = "未拉取"
         }
@@ -140,14 +145,20 @@ struct MCPListView: View {
         guard let repo = environment.apiConfigs else {
             servers = []
             toolCounts = [:]
+            disabledCounts = [:]
             return
         }
         servers = MCPServerStore.servers(from: repo)
         var counts: [String: Int] = [:]
+        var disabled: [String: Int] = [:]
         for server in servers {
-            counts[server.id] = MCPServerStore.cachedTools(serverId: server.id, from: repo).count
+            let tools = MCPServerStore.cachedTools(serverId: server.id, from: repo)
+            let off = MCPServerStore.disabledTools(serverId: server.id, from: repo)
+            counts[server.id] = tools.count
+            disabled[server.id] = tools.filter { off.contains($0.name) }.count
         }
         toolCounts = counts
+        disabledCounts = disabled
     }
 
     @MainActor
@@ -208,6 +219,10 @@ struct MCPServerEditView: View {
     @State private var didLoadToken = false
     @State private var probe: ProbeState = .idle
     @State private var probedTools: [MCPToolDescriptor] = []
+    /// 已缓存（或刚探测到）的工具清单，供逐个启用/禁用（C）。
+    @State private var cachedTools: [MCPToolDescriptor] = []
+    /// 被用户关闭的工具名（服务端原始名）。
+    @State private var disabledToolNames: Set<String> = []
     @State private var notice: String?
     @State private var noticeIsWarning = false
     /// 新服务的 id 在打开编辑页时就定好 —— 「先 OAuth 登录、再保存」时令牌槽位与配置 id 一致。
@@ -422,6 +437,49 @@ struct MCPServerEditView: View {
                 }
             }
 
+            // 工具粒度开关（C）：对单个工具启用/禁用。
+            //
+            // 优先用刚探测到的清单（最新）；还没探测过就用缓存清单 ——
+            // 用户不必为了关掉一个工具先点一次「测试连接」。
+            let toggleTools = probedTools.isEmpty ? cachedTools : probedTools
+            if !toggleTools.isEmpty {
+                Section {
+                    ForEach(toggleTools, id: \.name) { tool in
+                        Toggle(isOn: Binding(
+                            get: { !disabledToolNames.contains(tool.name) },
+                            set: { enabled in setToolEnabled(enabled, toolName: tool.name) }
+                        )) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(tool.name)
+                                    .font(.subheadline)
+                                    .foregroundStyle(c.textPrimary)
+                                HStack(spacing: 6) {
+                                    Text(MCPToolBridge.requiresConfirmation(tool) ? "调用前确认" : "只读")
+                                        .font(.caption2)
+                                        .foregroundStyle(c.textTertiary)
+                                    if !tool.description.isEmpty {
+                                        Text(tool.description)
+                                            .font(.caption)
+                                            .foregroundStyle(c.textSecondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                            }
+                        }
+                        .tint(c.accent)
+                        .accessibilityLabel("\(tool.name)，\(disabledToolNames.contains(tool.name) ? "已关闭" : "已启用")")
+                    }
+                } header: {
+                    Text("工具开关（\(toggleTools.count - toggleTools.filter { disabledToolNames.contains($0.name) }.count)/\(toggleTools.count) 启用）")
+                } footer: {
+                    if existing != nil {
+                        Text("关闭的工具不再提供给模型，重新打开后恢复。开关立即生效并保存，不需要点「保存」；刷新工具清单后仍会保留。")
+                    } else {
+                        Text("关闭的工具不会提供给模型；点「添加」保存后生效。")
+                    }
+                }
+            }
+
             Section {
                 Button {
                     save()
@@ -439,6 +497,10 @@ struct MCPServerEditView: View {
             didLoadToken = true
             if let existing {
                 hasExistingToken = !MCPServerStore.token(for: existing.id).isEmpty
+            }
+            if let repo = environment.apiConfigs {
+                cachedTools = MCPServerStore.cachedTools(serverId: draftId, from: repo)
+                disabledToolNames = MCPServerStore.disabledTools(serverId: draftId, from: repo)
             }
             hasOAuth = MCPOAuthStore.hasTokens(serverId: draftId)
             hasExistingSecret = !MCPOAuthStore.clientSecret(serverId: draftId).isEmpty
@@ -585,6 +647,27 @@ struct MCPServerEditView: View {
         }
     }
 
+    /// 单个工具的启用/禁用（C）。
+    ///
+    /// 已有服务：立刻落 `app_meta` 并**直接重装工具目录**（只走缓存的 `sync`，
+    /// 不触发联网刷新 —— 关一个工具不该把全部服务重新握手一遍）。
+    /// 新服务：先改本地状态，点「添加」保存时一起写入。
+    private func setToolEnabled(_ enabled: Bool, toolName: String) {
+        if enabled {
+            disabledToolNames.remove(toolName)
+        } else {
+            disabledToolNames.insert(toolName)
+        }
+        guard existing != nil, let repo = environment.apiConfigs else { return }
+        do {
+            try MCPServerStore.saveDisabledTools(disabledToolNames, serverId: draftId, to: repo)
+            MCPToolBridge.sync(host: environment.toolHost, repository: repo)
+        } catch {
+            notice = "保存工具开关失败：\(error.localizedDescription)"
+            noticeIsWarning = true
+        }
+    }
+
     private func save() {
         guard let repo = environment.apiConfigs else {
             notice = "数据库未就绪，无法保存。"
@@ -624,6 +707,8 @@ struct MCPServerEditView: View {
         if case .success = probe {
             try? MCPServerStore.saveCachedTools(probedTools, serverId: id, to: repo)
         }
+        // 新服务的工具开关（已有服务的开关已即时保存过，这里再写一次保证一致）。
+        try? MCPServerStore.saveDisabledTools(disabledToolNames, serverId: id, to: repo)
         environment.refreshMCPTools()
         onFinished()
         dismiss()

@@ -66,6 +66,35 @@ struct GroupChatView: View {
     @State private var notice: String?
     /// 已经轮转过几轮 —— 决定这一轮从谁开始（见 `speakingOrder`）。
     @State private var turnIndex = 0
+    /// 本轮停在写入确认门时的上下文（A）。
+    ///
+    /// 为什么要把整份 `ChatSession` 留着：`resolveConfirmation` 重跑的是
+    /// 这份 session 的 `lastTurnRequest`，新建一个 session 就没有待批准的请求了。
+    /// 同时要记住**还没发言的成员**与原始文本/附件，批准/拒绝后接着把这一轮走完，
+    /// 否则一次确认就会让群里后半轮的人永远收不到话。
+    @State private var pendingTurn: PendingTurn?
+
+    /// 群聊里被写入确认卡住的那一轮。
+    private struct PendingTurn {
+        var member: GroupChatOrchestrator.Member
+        var session: ChatSession
+        var pending: ChatSession.ToolConfirmation
+        var remaining: [GroupChatOrchestrator.Member]
+        var text: String
+        var attachment: MessageAttachment?
+    }
+
+    /// 群内语音消息（B）：录音器与播放器与单聊同一套类型，规则只有一份。
+    @StateObject private var recorder = VoiceRecorder()
+    @StateObject private var voicePlayer = VoiceMessagePlayer()
+    /// 正在录音频消息（按住说话条）而不是打字。
+    @State private var voiceMode = false
+    /// 多选删除（B）：与单聊同一套「整理模式」——替换输入栏，不叠加。
+    @State private var selectionMode = false
+    @State private var selectedIds: Set<Int64> = []
+    @State private var confirmBatchDelete = false
+    /// 页面是否还在视图树里（离页时 fail-closed 放弃确认、停止播放与录音）。
+    @State private var isActive = false
 
     /// 首次灌入历史时已经落过位了吗（落底部 / 落到命中那条）。
     @State private var didInitialScroll = false
@@ -78,7 +107,9 @@ struct GroupChatView: View {
         let c = YNTheme.palette(scheme)
         return VStack(spacing: 0) {
             messageList(c)
-            if groupMissing {
+            if selectionMode {
+                selectionBar(c)
+            } else if groupMissing {
                 missingGroupBar(c)
             } else {
                 composer(c)
@@ -108,6 +139,12 @@ struct GroupChatView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    Button {
+                        beginSelection()
+                    } label: {
+                        Label("多选", systemImage: "checkmark.circle")
+                    }
+                    .disabled(history.isEmpty || running || pendingTurn != nil)
                     Button {
                         showSettings = true
                     } label: {
@@ -151,7 +188,29 @@ struct GroupChatView: View {
         .fullScreenCover(item: $viewingImage) { target in
             ImageViewer(image: target.image, originalData: target.data, suggestedName: nil)
         }
-        .onAppear(perform: reload)
+        .onAppear {
+            isActive = true
+            reload()
+        }
+        // 离开这一页 = 放弃待确认（fail-closed）：没有确认界面就不能放行写操作，
+        // 也不重跑（用户已经走了，重跑只是白烧一次请求）。
+        // 同时停掉正在播的语音、丢弃未发出的录音 —— 声音不该跟着人走到别的页。
+        .onDisappear {
+            isActive = false
+            abandonPendingTurn()
+            voicePlayer.stop()
+            if voiceMode {
+                recorder.cancel()
+                voiceMode = false
+            }
+        }
+    }
+
+    /// 放弃待确认的工具调用（离页 / 解散 / 群已不存在）。
+    private func abandonPendingTurn() {
+        guard let turn = pendingTurn else { return }
+        turn.session.abandonConfirmation(in: environment)
+        pendingTurn = nil
     }
 
     /// 群被解散后：退回到群列表。
@@ -190,6 +249,31 @@ struct GroupChatView: View {
                                         .padding(.horizontal, -8)
                                         .padding(.vertical, -4)
                                         .transition(.opacity)
+                                }
+                            }
+                            // 多选（B）：选中圆圈叠在行首，点整行切换。
+                            .overlay(alignment: .leading) {
+                                if selectionMode {
+                                    Image(systemName: selectedIds.contains(row.messageId)
+                                          ? "checkmark.circle.fill" : "circle")
+                                        .font(.body)
+                                        .foregroundStyle(selectedIds.contains(row.messageId)
+                                                         ? c.accent : c.textTertiary)
+                                        .padding(.leading, 6)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            .modifier(GroupSelectionTap(active: selectionMode) {
+                                toggleSelection(row.messageId)
+                            })
+                            .contextMenu {
+                                if !selectionMode {
+                                    Button {
+                                        beginSelection(selecting: row.messageId)
+                                    } label: {
+                                        Label("多选", systemImage: "checkmark.circle")
+                                    }
+                                    .disabled(running || pendingTurn != nil)
                                 }
                             }
                             .id(row.messageId)
@@ -284,7 +368,8 @@ struct GroupChatView: View {
                 Spacer(minLength: 44)
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.leading, selectionMode ? 30 : 16)
+        .padding(.trailing, 16)
     }
 
     /// 一个气泡。形态判定在 `GroupBubble.classify`（纯函数），这里只管画。
@@ -325,6 +410,13 @@ struct GroupChatView: View {
                              isUser: isUser) { data in
                 viewingImage = ViewingImage(data: data)
             }
+
+        case .audio(let link):
+            GroupAudioBubble(messageId: row.messageId,
+                             link: link,
+                             colors: c,
+                             isUser: isUser,
+                             voicePlayer: voicePlayer)
         }
     }
 
@@ -362,12 +454,45 @@ struct GroupChatView: View {
 
     private func composer(_ c: YNTheme.Palette) -> some View {
         VStack(spacing: 0) {
+            // 写入确认卡摆在输入栏**上方**（与单聊 `ChatComposer` 同一位置）：
+            // 它属于"这一轮还没结束"，不是一个可以忽略的提示。
+            if let turn = pendingTurn {
+                confirmationCard(turn, c)
+            }
             if let notice {
                 Text(notice)
                     .font(.caption2)
                     .foregroundStyle(c.textTertiary)
                     .padding(.top, 6)
             }
+            if voiceMode {
+                // 群内语音消息（B）：复用 `VoiceRecordBar` + `VoiceRecorder`。
+                // 与单聊「语音对话」（转文字后朗读）不同 —— 这里录的是一段
+                // 真正落盘、可回放的 AUDIO 消息，群成员都看得见、点得响。
+                HStack(spacing: 4) {
+                    VoiceRecordBar(
+                        colors: c,
+                        recorder: recorder,
+                        onFinish: { url, _ in
+                            voiceMode = false
+                            sendAudio(url)
+                        },
+                        onCancel: { voiceMode = false }
+                    )
+                    Button {
+                        voiceMode = false
+                    } label: {
+                        Image(systemName: "keyboard")
+                            .font(.body)
+                            .foregroundStyle(c.textSecondary)
+                            .frame(width: 36, height: 40)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("切换到键盘")
+                }
+                .padding(.trailing, YNTheme.Space.md)
+            } else {
             // 输入栏照 Aru：**一条通栏胶囊**，里面依次是 `+`（附件入口）、
             // 占位文字、发送。原来是「两个图标 + 一个带底的输入框 + 发送」，
             // 视觉上是四个零件；Aru 是"一根条"，附件与发送都长在条里。
@@ -401,6 +526,19 @@ struct GroupChatView: View {
                     .textFieldStyle(.plain)
                     .padding(.vertical, 9)
 
+                // 语音消息入口（B）：点一下切到「按住说话」录音条。
+                Button {
+                    voiceMode = true
+                } label: {
+                    Image(systemName: "mic")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(mediaEnabled ? c.textSecondary : c.textTertiary)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
+                }
+                .disabled(!mediaEnabled)
+                .accessibilityLabel("语音消息")
+
                 Button {
                     send()
                 } label: {
@@ -416,6 +554,7 @@ struct GroupChatView: View {
             .background(c.surface, in: Capsule())
             .padding(.horizontal, YNTheme.Space.lg)
             .padding(.vertical, YNTheme.Space.sm)
+            }
         }
         // v6：输入栏材质与单聊统一 —— `.bar` + 顶部 0.5pt 分隔线。
         // `.bar` 会随下方内容做模糊，并自动响应 Reduce Transparency；
@@ -432,8 +571,43 @@ struct GroupChatView: View {
         }
     }
 
+    /// 群聊的写入确认卡（A）。
+    ///
+    /// 语义与单聊 `ChatComposer.confirmationCard` 完全一致：两个按钮不是
+    /// "关掉弹窗"，而是**批准/拒绝后重跑同一个回合**（Rust 的审批是一次性授权）。
+    /// 多出来的信息是**是哪位成员**要调工具 —— 群里可能有三个角色，
+    /// 不说清楚是谁，用户没法判断该不该放行。
+    private func confirmationCard(_ turn: PendingTurn, _ c: YNTheme.Palette) -> some View {
+        VStack(alignment: .leading, spacing: YNTheme.Space.sm) {
+            Label("\(turn.member.name) 需要你确认", systemImage: "hand.raised.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(c.textPrimary)
+            Text(turn.pending.summary)
+                .font(.caption)
+                .foregroundStyle(c.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: YNTheme.Space.sm) {
+                Button("拒绝") { resolvePendingTurn(turn, approve: false) }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                Button("允许一次") { resolvePendingTurn(turn, approve: true) }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            c.surface,
+            in: RoundedRectangle(cornerRadius: YNTheme.Radius.composer, style: .continuous)
+        )
+        .padding(.horizontal, YNTheme.Space.lg)
+        .padding(.top, YNTheme.Space.sm)
+        .accessibilityElement(children: .contain)
+    }
+
     private var canSend: Bool {
-        !running && !groupMissing
+        !running && pendingTurn == nil && !groupMissing
             && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -442,8 +616,9 @@ struct GroupChatView: View {
     /// 与发送共用同一组前提，但**不要求草稿非空** —— 发表情和发图本来
     /// 就不需要先打字。`running` 期间禁用是同一个理由：这一轮还在轮转，
     /// 插进去的消息会在成员回复的中间出现，看起来像谁打断了谁。
+    /// 有待确认时同样禁用：确认卡只属于当前这一轮，先处理完再说话。
     private var mediaEnabled: Bool {
-        !running && !groupMissing
+        !running && pendingTurn == nil && !groupMissing
             && members.count >= GroupMembership.minimum
             && environment.database != nil
     }
@@ -466,6 +641,100 @@ struct GroupChatView: View {
         .background(.regularMaterial)
     }
 
+    // MARK: - 多选删除（B）
+
+    /// 多选操作条：与单聊同一套 —— 多选是"整理模式"，替换输入栏而非叠加。
+    private func selectionBar(_ c: YNTheme.Palette) -> some View {
+        HStack(spacing: YNTheme.Space.md) {
+            Button {
+                selectionMode = false
+                selectedIds = []
+            } label: {
+                Text("取消")
+                    .font(.subheadline)
+                    .foregroundStyle(c.textSecondary)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Text("已选 \(selectedIds.count) 条")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(c.textPrimary)
+
+            Spacer()
+
+            Button(role: .destructive) {
+                confirmBatchDelete = true
+            } label: {
+                Label("删除", systemImage: "trash")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(c.danger)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(selectedIds.isEmpty)
+        }
+        .padding(.horizontal, YNTheme.Space.lg)
+        .padding(.vertical, YNTheme.Space.sm)
+        .background(c.surface)
+        .confirmationDialog(
+            "删除选中的 \(selectedIds.count) 条消息？",
+            isPresented: $confirmBatchDelete, titleVisibility: .visible) {
+            Button("删除 \(selectedIds.count) 条", role: .destructive) {
+                deleteSelectedMessages()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("删除不可撤销。")
+        }
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(c.separator)
+                .frame(height: YNTheme.Space.hairline)
+        }
+    }
+
+    private func beginSelection(selecting messageId: Int64? = nil) {
+        guard !running, pendingTurn == nil else { return }
+        selectionMode = true
+        selectedIds = messageId.map { [$0] } ?? []
+    }
+
+    private func toggleSelection(_ messageId: Int64) {
+        if selectedIds.contains(messageId) {
+            selectedIds.remove(messageId)
+        } else {
+            selectedIds.insert(messageId)
+        }
+    }
+
+    /// 删除选中的群消息：库行 + FTS（由 `MessageRepository.delete` 负责）+
+    /// 同回合 REASONING + 附件文件。
+    ///
+    /// 附件文件必须跟着删：只删库行会留下永远不会被引用的孤儿文件，
+    /// 与单聊 `ChatViewModel.deleteMessage` 同一口径。
+    private func deleteSelectedMessages() {
+        guard let repo = environment.messages else { return }
+        let targets = history.filter { selectedIds.contains($0.messageId) }
+        var deleted = 0
+        for row in targets {
+            if GroupMessageDeletion.delete(row: row, repository: repo) {
+                deleted += 1
+            }
+        }
+        // 正在播的语音可能就在被删的这批里：统一停掉，别对着已删文件继续播。
+        voicePlayer.stop()
+        if let highlightedMessageId, selectedIds.contains(highlightedMessageId) {
+            self.highlightedMessageId = nil
+        }
+        selectionMode = false
+        selectedIds = []
+        reload()
+        notice = deleted > 0 ? "已删除 \(deleted) 条" : "删除失败，请稍后重试"
+    }
+
     // MARK: - 数据
 
     private func reload() {
@@ -483,6 +752,7 @@ struct GroupChatView: View {
         } else {
             groupMissing = true
         }
+        if groupMissing { abandonPendingTurn() }
 
         allCompanions = (try? environment.companions?.fetchAll()) ?? []
         let ids = (try? repository.groupMemberIds(groupId: groupId)) ?? []
@@ -502,7 +772,7 @@ struct GroupChatView: View {
         // 成员不足就别发：`speakingOrder` 拿 0 个人会连一轮回应都没有，
         // 用户看到"发出去了但没人理"，以为群坏了。这条底线与
         // `GroupMembership` 共用同一个数字。
-        guard !text.isEmpty, !running, !groupMissing,
+        guard !text.isEmpty, !running, pendingTurn == nil, !groupMissing,
               members.count >= GroupMembership.minimum,
               environment.database != nil else { return }
 
@@ -607,10 +877,59 @@ struct GroupChatView: View {
         }
     }
 
+    /// 发一段群内语音消息（B）。
+    ///
+    /// 与发图同一套落盘/落库规则：`AttachmentStore.save` 写进 attachments，
+    /// 消息 `type` 记 `AUDIO`、`linkString` 记文件名、正文留空
+    /// （列表预览靠 `MessageProtocol.previewText` 显示 `[语音]`）。
+    ///
+    /// **不触发成员轮转**：引擎没有 ASR，模型"听不见"这段音频；
+    /// 硬触发只会让成员对一条空消息作答。与表情一样，语音本身就是一次表达。
+    private func sendAudio(_ url: URL) {
+        // 录音器还指着临时文件：读完后清掉临时文件并把状态复位到 idle。
+        defer { recorder.cancel() }
+        guard mediaEnabled, environment.database != nil else { return }
+        guard let attachment = MessageAttachment.fromAudioURL(url) else {
+            notice = "录音读取失败，请重试"
+            return
+        }
+        guard let saved = AttachmentStore.save(attachment) else {
+            notice = "语音保存失败，请重试"
+            return
+        }
+
+        running = true
+        notice = nil
+        Task {
+            do {
+                try environment.messages?.insert(
+                    conversationId: groupId,
+                    conversationType: .group,
+                    isFromUser: true,
+                    senderId: 0,
+                    type: MessageProtocol.audioType,
+                    content: "",
+                    // 与图片一致：`[语音]` / 空串不进 FTS —— 搜不到有意义的东西。
+                    searchContent: "",
+                    attachmentFileName: saved.fileName
+                )
+            } catch {
+                notice = "写入失败：\(error.localizedDescription)"
+                running = false
+                return
+            }
+            reload()
+            running = false
+        }
+    }
+
     /// 依次让群成员回应。
     ///
     /// 串行是硬要求（见类型注释）。`insertUserMessage: false` ——
     /// 用户那条已经落库了，每个成员再插一次会变成 N 条重复。
+    ///
+    /// 遇到需要确认的工具调用时**不放弃、不跳过**：挂起 `pendingTurn`
+    /// 等用户在输入栏上方的确认卡里批准/拒绝，处理完再接着跑剩余成员。
     private func speakAll(text: String, attachment: MessageAttachment?) async {
         // 名册**不再**手算往下传：改由 `ChatSession` 装配请求时按
         // `conversationType == .group` 查库现编（见 `groupNameMapJson`）。
@@ -618,20 +937,30 @@ struct GroupChatView: View {
         // 而页面不会报错、只会越聊越偏。
         let order = GroupChatOrchestrator.speakingOrder(members, turnIndex: turnIndex)
 
-        // 第一个失败原因（"谁 + 为什么"）。
-        //
-        // 群聊最难受的失败形态是「发出去了，没人理」—— 屏幕上一切正常，
-        // 用户只能猜是自己说错话还是 App 坏了。成员回合失败时
-        // `ChatSession` 只把原因写在自己的 `lastError` 上，而这份 session
-        // 用完就丢，不在这里接一手就永远没人看得见。
-        // 只报第一个：三个成员同时失败（比如没配 API）报三遍是噪音。
-        var firstFailure: String?
         guard let messageRepo = environment.messages else {
             notice = "群聊历史读不到（数据库未就绪），本次未生成回复"
             return
         }
+        let failure = await speak(remaining: order, text: text, attachment: attachment,
+                                  firstFailure: nil, messageRepo: messageRepo)
+        if let failure { notice = failure }
+    }
 
-        for member in order {
+    /// 依次跑完 `remaining` 里的成员，返回第一个失败说明（无则 nil）。
+    ///
+    /// - 某个成员停在确认门：挂起 `pendingTurn` 并立刻返回（**不递增 turnIndex**，
+    ///   这一轮还没结束，用户处理完会接着跑）；
+    /// - 全部跑完：递增 `turnIndex`，这一轮才算结束。
+    private func speak(remaining: [GroupChatOrchestrator.Member],
+                       text: String,
+                       attachment: MessageAttachment?,
+                       firstFailure initial: String?,
+                       messageRepo: MessageRepository) async -> String? {
+        var queue = remaining
+        var firstFailure = initial
+
+        while !queue.isEmpty {
+            let member = queue.removeFirst()
             // ⚠️ 三个 id 各司其职，不能混：
             //   companionId = 群 id（消息落进群会话）
             //   speakerId   = 当前成员（引擎按它加载人设）
@@ -646,15 +975,19 @@ struct GroupChatView: View {
                                insertUserMessage: false,
                                appendUserMessage: false)
             if let pending = session.pendingConfirmation {
-                // 群聊没有写入确认卡（单聊的确认卡在 ChatComposer 里）：
-                // 不能放行，也不能静默把这份 session 丢掉 —— 那样模型那一轮永远停在
-                // confirm_pending，用户只看到"没人理"。登记拒绝并如实说明。
-                session.abandonConfirmation(in: environment)
-                if firstFailure == nil {
-                    firstFailure = "\(member.name)：想调用工具「\(pending.toolName)」需要确认，群聊暂不支持确认，已跳过这一步"
+                // 页面已经离开了：没有确认界面就不能放行，按 fail-closed 拒绝。
+                if !isActive {
+                    session.abandonConfirmation(in: environment)
+                    break
                 }
+                // 停在确认门：保留这份 session（里面有 lastTurnRequest），
+                // 连同剩余成员与原始输入一起挂起，等确认卡处理。
+                notice = firstFailure
+                pendingTurn = PendingTurn(member: member, session: session,
+                                          pending: pending, remaining: queue,
+                                          text: text, attachment: attachment)
                 reload()
-                break
+                return firstFailure
             }
             if firstFailure == nil, let failure = session.lastError, !failure.isEmpty {
                 firstFailure = "\(member.name)：\(failure)"
@@ -662,7 +995,80 @@ struct GroupChatView: View {
             reload()
         }
 
-        if let firstFailure { notice = firstFailure }
         turnIndex += 1
+        return firstFailure
+    }
+
+    /// 用户批准 / 拒绝了一次群聊写入确认。
+    ///
+    /// 先把确认卡收起（避免重复点击），重跑同一成员回合；若模型又触发
+    /// 需要确认的工具调用，就把新卡重新挂上，同一轮继续暂停。
+    /// 否则继续跑这一轮剩下的成员。
+    private func resolvePendingTurn(_ turn: PendingTurn, approve: Bool) {
+        guard pendingTurn != nil, !running else { return }
+        guard environment.runtime != nil else {
+            // 没有运行时就没法重跑这一回合：按 fail-closed 放弃并如实说明。
+            turn.session.abandonConfirmation(in: environment)
+            pendingTurn = nil
+            notice = "Agent 未就绪，已放弃这次工具调用"
+            return
+        }
+        pendingTurn = nil
+        running = true
+        notice = nil
+
+        Task {
+            await turn.session.resolveConfirmation(approve: approve, in: environment)
+
+            // 重跑期间用户离开了页面：新的待确认也不能悬着。
+            guard isActive else {
+                turn.session.abandonConfirmation(in: environment)
+                running = false
+                return
+            }
+
+            // 重跑后又停在确认门：换上新卡，同一成员回合继续等待。
+            if let next = turn.session.pendingConfirmation {
+                pendingTurn = PendingTurn(member: turn.member, session: turn.session,
+                                          pending: next, remaining: turn.remaining,
+                                          text: turn.text, attachment: turn.attachment)
+                running = false
+                reload()
+                return
+            }
+
+            var firstFailure: String?
+            if let failure = turn.session.lastError, !failure.isEmpty {
+                firstFailure = "\(turn.member.name)：\(failure)"
+            }
+            reload()
+
+            guard let messageRepo = environment.messages else {
+                notice = "群聊历史读不到（数据库未就绪），本次未生成回复"
+                running = false
+                turnIndex += 1
+                return
+            }
+            let failure = await speak(remaining: turn.remaining, text: turn.text,
+                                      attachment: turn.attachment,
+                                      firstFailure: firstFailure,
+                                      messageRepo: messageRepo)
+            if let failure { notice = failure }
+            running = false
+        }
+    }
+}
+
+/// 多选态下点整行切换选中；普通态不拦截任何点击（图片气泡自己的点击仍生效）。
+private struct GroupSelectionTap: ViewModifier {
+    let active: Bool
+    let onTap: () -> Void
+
+    func body(content: Content) -> some View {
+        if active {
+            content.contentShape(Rectangle()).onTapGesture(perform: onTap)
+        } else {
+            content
+        }
     }
 }

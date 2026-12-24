@@ -417,6 +417,89 @@ final class MCPTests: XCTestCase {
         XCTAssertFalse(AgentToolCatalog.gatedDefinitions(hidden).contains { $0.name == "mcp__demo__search" },
                        "隐藏 mcp 工具集后，MCP 工具必须整个消失")
     }
+
+    // MARK: - 单个工具开关（第 293 轮）
+
+    func testDisabledToolsPersistAcrossCacheRefreshAndPurge() throws {
+        XCTAssertEqual(MCPServerStore.disabledTools(serverId: "s1", from: repo), [],
+                       "没配过 = 全部启用")
+        try MCPServerStore.saveDisabledTools(["delete_repo", "push"], serverId: "s1", to: repo)
+        XCTAssertEqual(MCPServerStore.disabledTools(serverId: "s1", from: repo),
+                       ["delete_repo", "push"])
+        XCTAssertEqual(MCPServerStore.disabledTools(serverId: "s2", from: repo), [],
+                       "按服务隔离")
+
+        // 刷新工具清单（重写缓存）不能把禁用状态冲掉
+        let tools = [MCPToolDescriptor(name: "push", description: "",
+                                       inputSchemaJson: #"{"type":"object"}"#)]
+        try MCPServerStore.saveCachedTools(tools, serverId: "s1", to: repo)
+        XCTAssertEqual(MCPServerStore.disabledTools(serverId: "s1", from: repo),
+                       ["delete_repo", "push"])
+
+        // 单个切换
+        try MCPServerStore.setTool("push", enabled: true, serverId: "s1", to: repo)
+        XCTAssertEqual(MCPServerStore.disabledTools(serverId: "s1", from: repo), ["delete_repo"])
+        try MCPServerStore.setTool("push", enabled: false, serverId: "s1", to: repo)
+        XCTAssertEqual(MCPServerStore.disabledTools(serverId: "s1", from: repo),
+                       ["delete_repo", "push"])
+
+        // 清空 = 删除键（保持 app_meta 干净）
+        try MCPServerStore.saveDisabledTools([], serverId: "s1", to: repo)
+        XCTAssertNil(try repo.metaValue(forKey: MCPServerStore.disabledToolsPrefix + "s1"))
+
+        // 删除服务时一并清理
+        try MCPServerStore.saveDisabledTools(["x"], serverId: "s1", to: repo)
+        MCPServerStore.purge(serverId: "s1", from: repo)
+        XCTAssertEqual(MCPServerStore.disabledTools(serverId: "s1", from: repo), [],
+                       "purge 要清掉单个工具开关")
+    }
+
+    func testMakeEntriesFiltersDisabledToolsWithoutStealingSuffixes() {
+        let server = MCPServerConfig(id: "s1", name: "Demo", url: "https://d.example/mcp")
+        let tools = ["search", "delete", "a.b", "a b"].map {
+            MCPToolDescriptor(name: $0, description: "", inputSchemaJson: #"{"type":"object"}"#)
+        }
+        let entries = MCPToolBridge.makeEntries(
+            servers: [server], toolsByServer: ["s1": tools],
+            disabledToolsByServer: ["s1": ["delete", "a.b"]]
+        )
+        XCTAssertEqual(entries.map(\.fullName), ["mcp__demo__search", "mcp__demo__a_b"],
+                       "被关掉的工具不生成定义，也不占重名后缀名额")
+        XCTAssertEqual(entries.map(\.tool.name), ["search", "a b"])
+    }
+
+    @MainActor
+    func testSyncRegistersEnabledToolsAndUnregistersDisabledOnes() throws {
+        let server = MCPServerConfig(id: "s1", name: "Demo", url: "https://d.example/mcp")
+        try MCPServerStore.save([server], to: repo)
+        let tools = ["search", "delete"].map {
+            MCPToolDescriptor(name: $0, description: "", inputSchemaJson: #"{"type":"object"}"#)
+        }
+        try MCPServerStore.saveCachedTools(tools, serverId: "s1", to: repo)
+        let host = AgentToolHostImpl()
+        MCPToolBridge.resetForTesting()
+        defer { MCPToolBridge.resetForTesting() }
+
+        MCPToolBridge.sync(host: host, repository: repo)
+        XCTAssertEqual(host.registeredToolNames, ["mcp__demo__delete", "mcp__demo__search"])
+        XCTAssertEqual(Set(AgentToolCatalog.extraDefinitions.map(\.name)),
+                       ["mcp__demo__delete", "mcp__demo__search"])
+
+        // 关掉 delete：定义与处理器都必须消失（不能只藏定义还留着可执行 handler）
+        try MCPServerStore.setTool("delete", enabled: false, serverId: "s1", to: repo)
+        MCPToolBridge.sync(host: host, repository: repo)
+        XCTAssertEqual(host.registeredToolNames, ["mcp__demo__search"])
+        XCTAssertEqual(AgentToolCatalog.extraDefinitions.map(\.name), ["mcp__demo__search"])
+        let result = host.execute(toolName: "mcp__demo__delete", argumentsJson: "{}", contextJson: "{}")
+        XCTAssertTrue(result.contains("未注册"), "被关掉的工具调不到：\(result)")
+
+        // 重新打开：恢复
+        try MCPServerStore.setTool("delete", enabled: true, serverId: "s1", to: repo)
+        MCPToolBridge.sync(host: host, repository: repo)
+        XCTAssertEqual(host.registeredToolNames, ["mcp__demo__delete", "mcp__demo__search"])
+        XCTAssertEqual(AgentToolCatalog.extraDefinitions.count, 2)
+    }
+
     // MARK: - 旧版 HTTP+SSE 传输（第 291 轮）
 
     /// 脚本化的旧版 SSE 服务端：GET 行流先发 endpoint 事件；POST 一律 202，

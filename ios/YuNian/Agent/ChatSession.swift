@@ -1525,7 +1525,7 @@ final class ChatSession: ObservableObject {
     static let imageType = MessageProtocol.imageType
 
     /// 语音消息（第 253 轮）。与 Android 的 `type=AUDIO` 对应。
-    static let audioType = "AUDIO"
+    static let audioType = MessageProtocol.audioType
 
     /// 视频消息（用户发视频）。与 Android 的 `type=VIDEO` 对应 ——
     /// Android 规格：VIDEO 当前只落**用户发的**视频，附件路径存 `linkString`，

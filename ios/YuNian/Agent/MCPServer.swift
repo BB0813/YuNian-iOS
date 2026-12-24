@@ -136,6 +136,14 @@ enum MCPServerStore {
 
     static let serversKey = "mcp.servers"
     static let toolsCachePrefix = "mcp.tools."
+    /// 单个工具的禁用名单（按服务存，值为 JSON 字符串数组，元素是服务端原始工具名）。
+    ///
+    /// 为什么按服务 id 存而不是塞进 `MCPServerConfig`：
+    /// 配置会被「测试连接 → 保存」整条覆盖，也会被 JSON 导入重写；
+    /// 禁用状态是用户对本机工具的独立选择，不该跟着配置字段一起被覆盖或丢失。
+    /// 存的是**服务端原始工具名**，不是清洗后的 `mcp__…` 全名 ——
+    /// 服务改名后全名会变，但工具本身还是同一个。
+    static let disabledToolsPrefix = "mcp.disabled_tools."
     static let tokenKeyPrefix = "mcp_token_"
 
     // MARK: - 服务配置
@@ -184,6 +192,44 @@ enum MCPServerStore {
         try? repo.setMetaValue(nil, forKey: toolsCachePrefix + serverId)
     }
 
+    // MARK: - 单个工具开关
+
+    /// 某服务被用户关闭的工具名集合（原始工具名）。没配过 / 坏数据 = 空集合（全部启用）。
+    static func disabledTools(serverId: String, from repo: ApiConfigRepository) -> Set<String> {
+        guard let raw = try? repo.metaValue(forKey: disabledToolsPrefix + serverId),
+              let data = raw.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([String].self, from: data)
+        else { return [] }
+        return Set(decoded)
+    }
+
+    /// 保存某服务的禁用名单；空集合 = 删除这个键（保持 `app_meta` 干净）。
+    static func saveDisabledTools(_ names: Set<String>,
+                                  serverId: String,
+                                  to repo: ApiConfigRepository) throws {
+        if names.isEmpty {
+            try? repo.setMetaValue(nil, forKey: disabledToolsPrefix + serverId)
+            return
+        }
+        let data = try JSONEncoder().encode(names.sorted())
+        guard let text = String(data: data, encoding: .utf8) else { return }
+        try repo.setMetaValue(text, forKey: disabledToolsPrefix + serverId)
+    }
+
+    /// 切换单个工具的启用状态。
+    static func setTool(_ toolName: String,
+                        enabled: Bool,
+                        serverId: String,
+                        to repo: ApiConfigRepository) throws {
+        var names = disabledTools(serverId: serverId, from: repo)
+        if enabled {
+            names.remove(toolName)
+        } else {
+            names.insert(toolName)
+        }
+        try saveDisabledTools(names, serverId: serverId, to: repo)
+    }
+
     // MARK: - 令牌
 
     static func tokenKey(serverId: String) -> String {
@@ -206,11 +252,12 @@ enum MCPServerStore {
         }
     }
 
-    /// 删除服务时的清理：静态令牌 + OAuth 令牌 + 工具缓存（配置由调用方从数组里移除）。
+    /// 删除服务时的清理：静态令牌 + OAuth 令牌 + 工具缓存 + 单个工具开关。
     static func purge(serverId: String, from repo: ApiConfigRepository) {
         _ = KeychainStore.remove(tokenKey(serverId: serverId))
         MCPOAuthStore.clear(serverId: serverId)
         removeCachedTools(serverId: serverId, from: repo)
+        try? repo.setMetaValue(nil, forKey: disabledToolsPrefix + serverId)
     }
 
     // MARK: - 外部配置导入（适配层）

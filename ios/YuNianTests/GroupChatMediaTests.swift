@@ -186,4 +186,103 @@ final class GroupChatMediaTests: XCTestCase {
         let empty = MessageAttachment(kind: .image, data: nil, url: nil, fileExtension: "jpg")
         XCTAssertNil(AttachmentStore.save(empty))
     }
+
+    // MARK: - 群内语音消息（第 293 轮）
+
+    func testClassifyAudioWithLink() {
+        XCTAssertEqual(GroupBubble.classify(row(type: "AUDIO", content: "", link: "img_1_abc.m4a")),
+                       .audio(link: "img_1_abc.m4a"))
+    }
+
+    /// 老行 / 备份来的行可能写小写 —— 与图片同一套容错。
+    func testClassifyAcceptsLowercaseAudioType() {
+        XCTAssertEqual(GroupBubble.classify(row(type: "audio", content: "", link: "v.m4a")),
+                       .audio(link: "v.m4a"))
+    }
+
+    /// 文件引用丢了：退回 `[语音]` 文字，而不是一个看不见的空气泡。
+    func testClassifyAudioWithoutLinkDegradesToText() {
+        XCTAssertEqual(GroupBubble.classify(row(type: "AUDIO", content: "", link: nil)),
+                       .text(MessageProtocol.audioFallbackText))
+        XCTAssertEqual(GroupBubble.classify(row(type: "AUDIO", content: "", link: "   ")),
+                       .text(MessageProtocol.audioFallbackText))
+    }
+
+    /// 语音附件的落盘：扩展名跟着附件走（m4a），文件内容原样。
+    func testAudioAttachmentStoreWritesM4A() throws {
+        let attachment = MessageAttachment(kind: .audio, data: Data([0x01, 0x02, 0x03]),
+                                           url: nil, fileExtension: "m4a")
+        let saved = try XCTUnwrap(AttachmentStore.save(attachment))
+        defer { try? FileManager.default.removeItem(at: saved.url) }
+        XCTAssertTrue(saved.fileName.hasSuffix(".m4a"))
+        XCTAssertEqual(try Data(contentsOf: saved.url), attachment.data)
+    }
+
+    // MARK: - 群聊多选删除（第 293 轮）
+
+    /// 删一条群语音消息：库行 + 同回合 REASONING + 附件文件 + FTS 一起清，
+    /// 其他群消息不受影响。
+    func testDeleteGroupMessageRemovesAttachmentReasoningAndFTS() throws {
+        let (database, dir) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let messages = MessageRepository(database: database)
+        let groupId = try ConversationRepository(database: database)
+            .createGroup(name: "测试群", companionIds: [1, 2])
+
+        let attachment = MessageAttachment(kind: .audio, data: Data([1, 2, 3]),
+                                           url: nil, fileExtension: "m4a")
+        let saved = try XCTUnwrap(AttachmentStore.save(attachment))
+        defer { try? FileManager.default.removeItem(at: saved.url) }
+
+        let turnId = "turn-group-1"
+        let audioId = try messages.insert(
+            conversationId: groupId, conversationType: .group,
+            isFromUser: true, senderId: 0,
+            type: MessageProtocol.audioType, content: "", searchContent: "",
+            turnId: turnId, attachmentFileName: saved.fileName
+        )
+        let reasoningId = try messages.insert(
+            conversationId: groupId, conversationType: .group,
+            isFromUser: false, senderId: 2,
+            type: MessageProtocol.reasoningType, content: "思考", searchContent: "思考",
+            turnId: turnId
+        )
+        let keepId = try messages.insert(
+            conversationId: groupId, conversationType: .group,
+            isFromUser: true, senderId: 0,
+            type: "TEXT", content: "留下这句", searchContent: "留下这句"
+        )
+
+        let rows = try messages.history(conversationId: groupId, type: .group, limit: 100)
+        let target = try XCTUnwrap(rows.first { $0.messageId == audioId })
+        XCTAssertEqual(GroupBubble.classify(target), .audio(link: saved.fileName))
+
+        XCTAssertTrue(GroupMessageDeletion.delete(row: target, repository: messages))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: saved.url.path),
+                       "附件文件要跟着消息一起删")
+
+        let remaining = try messages.history(conversationId: groupId, type: .group, limit: 100)
+        XCTAssertEqual(remaining.map(\.messageId), [keepId],
+                       "同回合 REASONING 要清掉，其他消息不能动")
+        XCTAssertFalse(remaining.contains { $0.messageId == reasoningId })
+
+        let leftover = try database.pool.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM message_search_index WHERE rowid IN (?, ?)",
+                             arguments: [audioId, reasoningId]) ?? -1
+        }
+        XCTAssertEqual(leftover, 0, "FTS 里不能残留被删的行（否则搜得到、点不开）")
+    }
+
+    /// 删除不存在的 id 不能抛错/影响其他行（多选里混进已被删的行）。
+    func testDeleteMissingGroupRowIsHarmless() throws {
+        let (database, dir) = try makeDatabase()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let messages = MessageRepository(database: database)
+        let ghost = MessageRepository.HistoryRow(
+            messageId: 999_999, isFromUser: true, timestamp: 0,
+            type: "TEXT", turnId: nil, content: "不存在", searchContent: nil,
+            linkString: nil, senderId: 0
+        )
+        XCTAssertTrue(GroupMessageDeletion.delete(row: ghost, repository: messages))
+    }
 }

@@ -173,11 +173,18 @@ enum MCPToolBridge {
         return tool.readOnlyHint != true
     }
 
+    /// 装配工具定义。
+    ///
+    /// `disabledToolsByServer` 是用户在服务页逐个关掉的工具（原始工具名）：
+    /// 被关掉的工具**不生成定义、不注册处理器**，模型看不到也调不到；
+    /// 而且过滤发生在命名之前，所以它不会占用重名后缀（`_2` 之类）的名额。
     static func makeEntries(servers: [MCPServerConfig],
-                            toolsByServer: [String: [MCPToolDescriptor]]) -> [Entry] {
+                            toolsByServer: [String: [MCPToolDescriptor]],
+                            disabledToolsByServer: [String: Set<String>] = [:]) -> [Entry] {
         var pairs: [(server: MCPServerConfig, tool: MCPToolDescriptor)] = []
         for server in servers where server.enabled {
-            for tool in toolsByServer[server.id] ?? [] {
+            let disabled = disabledToolsByServer[server.id] ?? []
+            for tool in toolsByServer[server.id] ?? [] where !disabled.contains(tool.name) {
                 pairs.append((server, tool))
             }
         }
@@ -205,10 +212,13 @@ enum MCPToolBridge {
     static func sync(host: AgentToolHostImpl, repository: ApiConfigRepository) {
         let servers = MCPServerStore.servers(from: repository)
         var toolsByServer: [String: [MCPToolDescriptor]] = [:]
+        var disabledByServer: [String: Set<String>] = [:]
         for server in servers where server.enabled {
             toolsByServer[server.id] = MCPServerStore.cachedTools(serverId: server.id, from: repository)
+            disabledByServer[server.id] = MCPServerStore.disabledTools(serverId: server.id, from: repository)
         }
-        install(host: host, servers: servers, toolsByServer: toolsByServer)
+        install(host: host, servers: servers, toolsByServer: toolsByServer,
+                disabledToolsByServer: disabledByServer)
     }
 
     /// 联网刷新所有启用服务的工具清单，写回缓存后重新装配。
@@ -267,8 +277,10 @@ enum MCPToolBridge {
     @MainActor
     private static func install(host: AgentToolHostImpl,
                                 servers: [MCPServerConfig],
-                                toolsByServer: [String: [MCPToolDescriptor]]) {
-        let entries = makeEntries(servers: servers, toolsByServer: toolsByServer)
+                                toolsByServer: [String: [MCPToolDescriptor]],
+                                disabledToolsByServer: [String: Set<String>]) {
+        let entries = makeEntries(servers: servers, toolsByServer: toolsByServer,
+                                  disabledToolsByServer: disabledToolsByServer)
         for name in registeredNames {
             host.unregister(name)
         }
