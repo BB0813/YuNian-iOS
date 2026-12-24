@@ -453,16 +453,19 @@ final class VoiceCallController: ObservableObject {
         case .listening:
             finishListening()
         case .speaking, .thinking:
-            // 手动按键也能打断（不只靠常听）。
-            if awaitingReply || session.isRunning || phase == .speaking {
+            // 手动按键也能打断（不只靠常听）。与 bargeIn 同一套：只要还有本回合在等回复
+            // 或仍在流式生成（说话中也可能还在吐字），就要取消并标记丢弃，
+            // 否则流式增量会继续排队朗读，把"在听"重新顶成"正在说"。
+            stopPlayback()
+            let hadPendingTurn = awaitingReply || session.isRunning
+            if hadPendingTurn {
+                discardCurrentTurn = true
                 didInterruptTurn = true
             }
-            stopPlayback()
-            if phase == .thinking && session.isRunning {
-                discardCurrentTurn = true
-                awaitingReply = false
+            if session.isRunning {
                 session.cancel(in: environment)
             }
+            awaitingReply = false
             isMonitoring = false
             monitorRestartTask?.cancel()
             monitorRestartTask = nil
@@ -512,6 +515,11 @@ final class VoiceCallController: ObservableObject {
 
     private func sendUtterance(_ text: String) {
         autoListenBlocked = false
+        // 上一轮停在写入确认上：用户直接开口说下一句 = 放弃那次确认（fail-closed 登记拒绝），
+        // 否则新回合会覆盖 lastTurnRequest，确认卡成了悬着的死按钮。
+        if session.pendingConfirmation != nil {
+            session.abandonConfirmation(in: environment)
+        }
         // 上一回合还在跑：先取消，等它收尾后再发。
         if session.isRunning {
             discardCurrentTurn = true
@@ -586,7 +594,12 @@ final class VoiceCallController: ObservableObject {
             flushLatestAssistantIfNeeded()
             if awaitingReply {
                 awaitingReply = false
-                if session.lastError == nil, statusText == nil {
+                if session.pendingConfirmation != nil {
+                    // 工具写入确认停在 confirm_pending：不是"没有回复"，也不能替用户放行。
+                    // 确认卡在聊天页（同一个 session），如实指路并停掉自动续听。
+                    statusText = "有一个工具调用需要你在聊天页确认"
+                    autoListenBlocked = true
+                } else if session.lastError == nil, statusText == nil {
                     statusText = "这次没有可以朗读的文字回复"
                     autoListenBlocked = true
                 }

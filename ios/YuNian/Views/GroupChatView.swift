@@ -645,6 +645,17 @@ struct GroupChatView: View {
             await session.send(text, attachment: attachment, in: environment,
                                insertUserMessage: false,
                                appendUserMessage: false)
+            if let pending = session.pendingConfirmation {
+                // 群聊没有写入确认卡（单聊的确认卡在 ChatComposer 里）：
+                // 不能放行，也不能静默把这份 session 丢掉 —— 那样模型那一轮永远停在
+                // confirm_pending，用户只看到"没人理"。登记拒绝并如实说明。
+                session.abandonConfirmation(in: environment)
+                if firstFailure == nil {
+                    firstFailure = "\(member.name)：想调用工具「\(pending.toolName)」需要确认，群聊暂不支持确认，已跳过这一步"
+                }
+                reload()
+                break
+            }
             if firstFailure == nil, let failure = session.lastError, !failure.isEmpty {
                 firstFailure = "\(member.name)：\(failure)"
             }
