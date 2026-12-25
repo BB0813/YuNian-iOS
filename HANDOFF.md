@@ -18,7 +18,7 @@
 | 最新提交 | 见 `git log -1`（第 295 轮：v7 UI/UX 完整重构 —— 松石青识别色、消息/通讯录/我 三标签、单聊与群聊合并、聊天组件统一） |
 | 构建 | ✅ 模拟器 + 真机（无签名）都通过 |
 | Rust 测试 | 216 项全过 |
-| iOS 测试 | 955 项全过（75 个测试文件） |
+| iOS 测试 | **962 项全过**（76 个测试文件） |
 | 本地关卡 | 35 项全过 |
 | CI | 4 个 job（`4b0a678` 全绿）。⚠️ 2026-12-22 晚 macos-26 runner 紧张时，排队满 15 分钟会被 GitHub 取消 —— 遇到 `cancelled` 且没有 runner 名，直接 `gh run rerun <id> --failed` 重跑即可 |
 
@@ -50,7 +50,7 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 cd ios && xcodegen generate
 xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
   -destination 'platform=iOS Simulator,name=iPhone 18 Pro' \
-  CODE_SIGNING_ALLOWED=NO                   # 期望：941 passed
+  CODE_SIGNING_ALLOWED=NO                   # 期望：962 passed
 ```
 
 ### 环境注意
@@ -90,7 +90,7 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 | `3d33ffa` | 收尾 Issue #1：结束原因补中文映射、Anthropic 留空不再回落 800 |
 | `68bc1c5` | **Beta 5（1.0.0 (5)）** + CI 增量构建缓存 |
 | `8470ccb` | 全量排查出的 8 个功能缺陷（群聊上下文 / 主动留言 / 更新检查 / 搜索等） |
-| 第 295 轮 | **v7 UI/UX 完整重构**（P0 证据 → P1 主题层 → P2 导航与信息架构 → P3 聊天统一 → P4 二级页外壳 → P5 无障碍 → P6 收口）：松石青识别色（每值实算）、删冷紫画布 / 自绘页头 / 自绘抽屉 / 浮层 toast / 外观开关 / 第二强调色、`消息·通讯录·我` 三标签、单聊与群聊合并成一张消息表、聊天气泡与输入栏共用组件、CI 第二遍改真编译期开关 |
+| 第 295 轮 | **v7 UI/UX 完整重构**（P0 证据 → P1 主题层 → P2 导航与信息架构 → P3 聊天统一 → P4 二级页外壳 → P5 无障碍 → P6 收口）：松石青识别色（每值实算）、删冷紫画布 / 自绘页头 / 自绘抽屉 / 浮层 toast / 外观开关 / 第二强调色、`消息·通讯录·我` 三标签、单聊与群聊合并成一张消息表、聊天气泡与输入栏共用组件、群聊补「重新生成」/ 单聊补「语音消息」、CI 第二遍改真编译期开关（原环境变量没人读，是空跑）。**验证**：iOS 962 项 / Rust 216 项 / 35 项关卡全绿 |
 | `9aeaa8a` | **全量 UI/UX 重写 v6「墨与紫」**（已被 v7 取代） |
 | `9a09692` | **Issue #2**：Live Activity 扩展 Bundle ID 被 CI 全局覆盖，侧载失败（改为由 `YUNIAN_BUNDLE_ID` 派生 + 组装断言） |
 | `615924b` | **Beta 6（1.0.0 (6)）** + 我 → 关于 → 意见反馈 |
