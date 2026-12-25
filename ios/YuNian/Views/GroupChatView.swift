@@ -95,6 +95,22 @@ struct GroupChatView: View {
     @State private var confirmBatchDelete = false
     /// 页面是否还在视图树里（离页时 fail-closed 放弃确认、停止播放与录音）。
     @State private var isActive = false
+    /// 气泡外观（圆角 / 内边距 / 宽度 / 材质）—— 与单聊读**同一份**设置。
+    @State private var appearance: ChatAppearance = .default
+    /// 待**删除单条**群消息的那一行（破坏性且不可撤销 → 先确认）。
+    @State private var deleteTarget: MessageRepository.HistoryRow?
+    /// 聊天内搜索（与单聊同一套：`.searchable` + 输入即过滤）。
+    @State private var searchText: String = ""
+    /// 搜索是否生效（空字符串 = 不过滤）。
+    private var isSearchFiltering: Bool {
+        !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    /// 搜索命中的群消息（口径与单聊一致：正文包含关键词，大小写与变音不敏感）。
+    private var filteredHistory: [MessageRepository.HistoryRow] {
+        let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return history }
+        return history.filter { $0.content.localizedStandardContains(keyword) }
+    }
 
     /// 首次灌入历史时已经落过位了吗（落底部 / 落到命中那条）。
     @State private var didInitialScroll = false
@@ -123,6 +139,28 @@ struct GroupChatView: View {
         // 群聊页漏了。浮动底栏叠在输入栏下面，既白占 80pt，
         // 又让"现在在哪一层"变得含糊。
         .toolbar(.hidden, for: .tabBar)
+        // v7：聊天内搜索（与单聊同一套 `.searchable`）。
+        // v6 群里搜不了 —— 想找"上周说过的那句话"只能退到全局搜索，
+        // 而全局搜索的结果落回单聊，找不到群里的上下文。
+        .searchable(
+            text: $searchText,
+            placement: .navigationBarDrawer(displayMode: .automatic),
+            prompt: "搜索群聊记录"
+        )
+        // 删除单条群消息：破坏性且不可撤销 → 先确认。
+        .confirmationDialog(
+            "删除这条消息？",
+            isPresented: Binding(get: { deleteTarget != nil },
+                                 set: { if !$0 { deleteTarget = nil } }),
+            titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                if let target = deleteTarget { deleteMessage(target) }
+                deleteTarget = nil
+            }
+            Button("取消", role: .cancel) { deleteTarget = nil }
+        } message: {
+            Text("删除后不可恢复。")
+        }
         .toolbar {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
@@ -236,9 +274,14 @@ struct GroupChatView: View {
                             Text(members.map(\.name).joined(separator: "、"))
                         }
                         .padding(.top, 48)
+                    } else if filteredHistory.isEmpty {
+                        // 搜索没命中：**说清楚是"没搜到"**，而不是显示一个空列表 ——
+                        // 用户分不清"群里没消息"和"筛选后没消息"。
+                        ContentUnavailableView.search(text: searchText)
+                            .padding(.top, 48)
                     }
 
-                    ForEach(history, id: \.messageId) { row in
+                    ForEach(filteredHistory, id: \.messageId) { row in
                         messageRow(row, c)
                             // 搜索定位后的短暂标亮（与单聊同一套：底色 + 2 秒后淡出）。
                             .background {
@@ -266,6 +309,27 @@ struct GroupChatView: View {
                                 toggleSelection(row.messageId)
                             })
                             .contextMenu {
+                                // v7：群聊与单聊**同一套长按动作**（复制 / 删除 / 引用 / 多选）。
+                                // v6 群里只有"多选" —— 于是"复制一句话"在群里做不到，
+                                // 用户得先多选再删，或者退出去找别的办法。
+                                if !row.content.isEmpty, row.type.uppercased() == "TEXT" {
+                                    Button {
+                                        UIPasteboard.general.string = row.content
+                                    } label: {
+                                        Label("复制", systemImage: "doc.on.doc")
+                                    }
+                                }
+                                Button {
+                                    quote(row)
+                                } label: {
+                                    Label("引用", systemImage: "quote.opening")
+                                }
+                                .disabled(pendingTurn != nil)
+                                Button(role: .destructive) {
+                                    deleteTarget = row
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
                                 if !selectionMode {
                                     Button {
                                         beginSelection(selecting: row.messageId)
@@ -370,24 +434,31 @@ struct GroupChatView: View {
     ///
     /// 表情与图片**不套气泡底色**：它们是"东西"而不是"话"，
     /// 框在气泡里会显得像一段待读的文字。与单聊的处理一致。
+    ///
+    /// ## v7：几何与配色改用共用的 `ChatBubbleStyle`
+    ///
+    /// v6 群聊的气泡写死圆角 18、内边距 14×10、宽度 72%，
+    /// 而单聊走 `ChatAppearance`（可调圆角 / 内边距 / 宽度）——
+    /// 于是用户在「气泡外观」里调了圆角，**群里不变**，
+    /// 而且同一个 App 里两种气泡形状不同、并排看得出是两套设计。
+    /// 现在两边共用一份形状与配色，设置对两者同时生效。
     @ViewBuilder
     private func bubble(_ row: MessageRepository.HistoryRow,
                         isUser: Bool,
                         c: YNTheme.Palette) -> some View {
+        let style = ChatBubbleStyle(appearance: appearance,
+                                    isUser: isUser,
+                                    isLastOfGroup: isLastOfGroup(row),
+                                    pageBackground: YNTheme.pageBackgroundColor)
         switch GroupBubble.classify(row) {
         case .text(let text):
             Text(text)
                 .font(.body)
-                .foregroundStyle(isUser ? c.onAccent : c.textPrimary)
+                .foregroundStyle(style.textColor)
                 .lineSpacing(2)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                // v6：圆角与单聊同一个 token（原来群里是 16、单聊是 18，
-                // 同一个 App 的两种气泡形状）。
-                .background(isUser ? c.accentFill : YNTheme.assistantBubbleColor(ratio: 1),
-                            in: RoundedRectangle(cornerRadius: YNTheme.Radius.bubble,
-                                                 style: .continuous))
-                .frame(maxWidth: UIScreen.main.bounds.width * 0.72,
+                .padding(style.contentPadding(hasVisualContent: false))
+                .background(style.fill, in: style.shape)
+                .frame(maxWidth: style.maxWidth(screenWidth: UIScreen.main.bounds.width),
                        alignment: isUser ? .trailing : .leading)
 
         case .sticker(let entryId):
@@ -411,6 +482,19 @@ struct GroupChatView: View {
                              isUser: isUser,
                              voicePlayer: voicePlayer)
         }
+    }
+
+    /// 这一条是不是同组里的最后一条（决定气泡要不要画"尾巴"）。
+    ///
+    /// ⚠️ 群聊的"同组"是**同一个发言人**的连续发言 ——
+    /// 群里 A 说一句、B 说一句、A 再说一句，是三组不是一个组。
+    /// 判断依据：下一条如果是同一个人（或没有下一条），就是这组的最后一条。
+    private func isLastOfGroup(_ row: MessageRepository.HistoryRow) -> Bool {
+        guard let index = history.firstIndex(where: { $0.messageId == row.messageId }) else {
+            return true
+        }
+        let next = history.indices.contains(index + 1) ? history[index + 1] : nil
+        return next?.senderId != row.senderId
     }
 
     /// 从**全部角色**里找发言人，不只当前成员。
@@ -572,33 +656,16 @@ struct GroupChatView: View {
     /// "关掉弹窗"，而是**批准/拒绝后重跑同一个回合**（Rust 的审批是一次性授权）。
     /// 多出来的信息是**是哪位成员**要调工具 —— 群里可能有三个角色，
     /// 不说清楚是谁，用户没法判断该不该放行。
+    /// 写入确认卡（与单聊共用 `ChatConfirmationCard`）。
     private func confirmationCard(_ turn: PendingTurn, _ c: YNTheme.Palette) -> some View {
-        VStack(alignment: .leading, spacing: YNTheme.Space.sm) {
-            Label("\(turn.member.name) 需要你确认", systemImage: "hand.raised.fill")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(c.textPrimary)
-            Text(turn.pending.summary)
-                .font(.caption)
-                .foregroundStyle(c.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: YNTheme.Space.sm) {
-                Button("拒绝") { resolvePendingTurn(turn, approve: false) }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                Button("允许一次") { resolvePendingTurn(turn, approve: true) }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            c.surface,
-            in: RoundedRectangle(cornerRadius: YNTheme.Radius.composer, style: .continuous)
+        ChatConfirmationCard(
+            title: "\(turn.member.name) 需要你确认",
+            summary: turn.pending.summary,
+            onReject: { resolvePendingTurn(turn, approve: false) },
+            onApprove: { resolvePendingTurn(turn, approve: true) }
         )
         .padding(.horizontal, YNTheme.Space.lg)
         .padding(.top, YNTheme.Space.sm)
-        .accessibilityElement(children: .contain)
     }
 
     private var canSend: Bool {
@@ -639,50 +706,25 @@ struct GroupChatView: View {
     // MARK: - 多选删除（B）
 
     /// 多选操作条：与单聊同一套 —— 多选是"整理模式"，替换输入栏而非叠加。
+    /// 多选条（与单聊共用 `ChatSelectionBar`）。
     private func selectionBar(_ c: YNTheme.Palette) -> some View {
-        HStack(spacing: YNTheme.Space.md) {
-            Button {
+        ChatSelectionBar(
+            selectedCount: selectedIds.count,
+            onCancel: {
                 selectionMode = false
                 selectedIds = []
-            } label: {
-                Text("取消")
-                    .font(.subheadline)
-                    .foregroundStyle(c.textSecondary)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Text("已选 \(selectedIds.count) 条")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(c.textPrimary)
-
-            Spacer()
-
-            Button(role: .destructive) {
-                confirmBatchDelete = true
-            } label: {
-                Label("删除", systemImage: "trash")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(c.danger)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(selectedIds.isEmpty)
-        }
-        .padding(.horizontal, YNTheme.Space.lg)
-        .padding(.vertical, YNTheme.Space.sm)
-        .background(c.surface)
+            },
+            onDelete: { confirmBatchDelete = true }
+        )
         .confirmationDialog(
-            "删除选中的 \(selectedIds.count) 条消息？",
+            ChatBatchDeleteConfirm.title(count: selectedIds.count),
             isPresented: $confirmBatchDelete, titleVisibility: .visible) {
             Button("删除 \(selectedIds.count) 条", role: .destructive) {
                 deleteSelectedMessages()
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("删除不可撤销。")
+            Text(ChatBatchDeleteConfirm.message())
         }
         .overlay(alignment: .top) {
             Rectangle()
@@ -735,6 +777,11 @@ struct GroupChatView: View {
     private func reload() {
         guard let database = environment.database else { return }
         let repository = ConversationRepository(database: database)
+        // 气泡外观与单聊读同一份设置（`chat.appearance`）——
+        // 用户在「气泡外观」里调一次，两边一起变。
+        if let repo = environment.apiConfigs {
+            appearance = ChatAppearance.load(from: repo)
+        }
 
         // 群名与成员。
         //
@@ -761,6 +808,31 @@ struct GroupChatView: View {
     }
 
     // MARK: - 发送与轮转
+
+    /// 把某条群消息**引用**进草稿（与单聊 `quoteIntoDraft` 同一口径）。
+    ///
+    /// 群里话题跳来跳去，"我在回哪一句"是真实需求 ——
+    /// v6 群里没有引用，用户只能把那句话复制到输入框里手动加前缀。
+    private func quote(_ row: MessageRepository.HistoryRow) {
+        let lines = row.content
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .prefix(3)
+            .map { "> " + $0 }
+        guard !lines.isEmpty else { return }
+        let quoted = lines.joined(separator: "\n") + "\n\n"
+        draft = quoted + draft
+    }
+
+    /// 删除一条群消息（含附件与同回合的思考过程行）。
+    private func deleteMessage(_ row: MessageRepository.HistoryRow) {
+        guard let repo = environment.messages else { return }
+        if GroupMessageDeletion.delete(row: row, repository: repo) {
+            notice = "已删除这一条"
+        } else {
+            notice = "删除失败，请稍后重试"
+        }
+        reload()
+    }
 
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)

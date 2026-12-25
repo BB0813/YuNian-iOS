@@ -35,64 +35,46 @@ struct AppearanceCustomizeView: View {
         var title: String { self == .bubble ? "气泡" : "文字" }
     }
 
+    /// v7：外壳换成系统 `Form`。
+    ///
+    /// v6 是自绘 `ScrollView` + 一堆 `padding`：分组、间距、滚动行为全靠自己拼，
+    /// 而且底部还得手写 120pt 的留白去躲那个浮动胶囊底栏 ——
+    /// 系统 `Form` 自带这些，还自带键盘处理与无障碍。
     var body: some View {
         let c = YNTheme.palette(scheme)
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                header(c)
+        return Form {
+            Section {
                 preview(c)
-                tabPicker(c)
+            }
 
-                switch tab {
-                case .bubble:
-                    bubbleControls(c)
-                case .text:
-                    textControls(c)
+            Section {
+                // 分段控件：气泡 / 文字。
+                // ⚠️ 它自己已经带 `.pickerStyle(.segmented)`，这里不要再加一次 ——
+                // 系统对同一个 picker 施加两次样式会以不可预测的方式渲染。
+                Picker("", selection: $tab) {
+                    ForEach(Tab.allCases) { Text($0.title).tag($0) }
                 }
+            }
 
-                if let notice {
-                    Text(notice)
-                        .font(.caption)
-                        .foregroundStyle(c.textSecondary)
-                }
+            switch tab {
+            case .bubble:
+                bubbleControls(c)
+            case .text:
+                textControls(c)
+            }
 
+            Section {
                 resetRow(c)
             }
-            .padding(.horizontal, 20)
-            // 底部留够：这个 App 的 tab 栏是**浮动胶囊**，会盖住内容。
-            // 40 不够 —— 实测「宽度」选择器与「恢复默认」被压掉一半。
-            .padding(.bottom, 120)
         }
+        .navigationTitle("气泡外观")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
         .onAppear(perform: load)
     }
 
-    // MARK: - 页头
-
-    /// Aru 的「副标题 + 大标题」——
-    /// 副标题说的是"这是谁的设置"（协作者 / 对话），大标题才是这一页的名字。
-    private func header(_ c: YNTheme.Palette) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("对话")
-                .font(.footnote)
-                .foregroundStyle(c.textSecondary)
-            Text("外观")
-                .font(.largeTitle.weight(.bold))
-                .foregroundStyle(c.textPrimary)
-        }
-        .padding(.top, 8)
-    }
-
     /// 分段标签。Aru 的「外观 / 精调 / 布局 / 气泡 / 思考流光 / 方案」有六段，
     /// 予念目前只有气泡与文字两类可调，摆六段会有一半是空页 —— 两段就够。
-    private func tabPicker(_ c: YNTheme.Palette) -> some View {
-        Picker("", selection: $tab) {
-            ForEach(Tab.allCases) { Text($0.title).tag($0) }
-        }
-        .pickerStyle(.segmented)
-    }
-
     // MARK: - 实时预览
 
     /// 用**当前值**画两条样例气泡。

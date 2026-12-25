@@ -159,43 +159,18 @@ private struct ChatViewContent: View {
             }
         }
             // 多选操作条（第 257 轮）：多选是"整理模式"，替换输入栏而非叠加。
+            // v7：多选条与群聊共用 `ChatSelectionBar`（v6 里两页各写一份）。
             if selectionMode {
-                HStack(spacing: YNTheme.Space.md) {
-                    Button {
+                ChatSelectionBar(
+                    selectedCount: selectedIds.count,
+                    onCancel: {
                         selectionMode = false
                         selectedIds = []
-                    } label: {
-                        Text("取消")
-                            .font(.subheadline)
-                            .foregroundStyle(c.textSecondary)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-
-                    Text("已选 \(selectedIds.count) 条")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(c.textPrimary)
-
-                    Spacer()
-
-                    Button(role: .destructive) {
-                        confirmBatchDelete = true
-                    } label: {
-                        Label("删除", systemImage: "trash")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(c.danger)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(selectedIds.isEmpty)
-                }
-                .padding(.horizontal, YNTheme.Space.lg)
-                .padding(.vertical, YNTheme.Space.sm)
-                .background(c.surface)
+                    },
+                    onDelete: { confirmBatchDelete = true }
+                )
                 .confirmationDialog(
-                    "删除选中的 \(selectedIds.count) 条消息？",
+                    ChatBatchDeleteConfirm.title(count: selectedIds.count),
                     isPresented: $confirmBatchDelete, titleVisibility: .visible) {
                     Button("删除 \(selectedIds.count) 条", role: .destructive) {
                         let targets = model.displayMessages.filter { selectedIds.contains($0.id) }
@@ -207,7 +182,7 @@ private struct ChatViewContent: View {
                     }
                     Button("取消", role: .cancel) {}
                 } message: {
-                    Text("删除不可撤销。")
+                    Text(ChatBatchDeleteConfirm.message())
                 }
             }
 
@@ -1256,8 +1231,7 @@ private struct MessageBubble: View {
                 if isUser { Spacer(minLength: 72) }
 
                 bubbleContent
-                    .padding(.horizontal, hasVisualContent ? 4 : 14 * appearance.paddingScale)
-                    .padding(.vertical, hasVisualContent ? 4 : 10 * appearance.paddingScale)
+                    .padding(bubbleStyle.contentPadding(hasVisualContent: hasVisualContent))
                     // ⚠️ 第 284 轮：**底色必须先画，再套 `maxWidth` 的框**。
                     //
                     // 原来是「frame(maxWidth:) → background」，而 `maxWidth` 的
@@ -1266,10 +1240,10 @@ private struct MessageBubble: View {
                     // 「err 2」这种五个字的短句也不例外，气泡里靠右对齐的文字
                     // 让左边空出半屏。改成先 `background` 再 `frame`：
                     // 底色贴着内容走，外层那个 frame 只负责左右对齐。
-                    .background(bubbleColor, in: bubbleShape)
+                    .background(bubbleStyle.fill, in: bubbleStyle.shape)
                     // 宽度上限：只**封顶**，不强制撑满 —— 短句仍然是一条短气泡。
                     // 用屏幕宽度折算，与预览页同一个口径。
-                    .frame(maxWidth: bubbleMaxWidth,
+                    .frame(maxWidth: bubbleStyle.maxWidth(screenWidth: UIScreen.main.bounds.width),
                            alignment: hasVisualContent ? .center : (isUser ? .trailing : .leading))
                     // v7：**气泡不投影**（Messages 语言）。
                     // v6 靠"用户气泡带品牌淡光、对方气泡带中性投影"分主次，
@@ -1567,38 +1541,21 @@ private struct MessageBubble: View {
             .accessibilityHidden(true)
     }
 
-    /// 气泡宽度上限（按屏幕宽度折算）。`short` 70% / `wide` 86% / `segmented` 94%。
+    /// 气泡的几何与配色（与群聊共用 `ChatBubbleStyle`）。
     ///
-    /// 用屏幕宽度而不是容器宽度：聊天气泡永远在整宽列表里，
-    /// 容器宽度就是屏幕宽度减去左右内边距，两者差 32pt —— 折算进去更准确。
-    private var bubbleMaxWidth: CGFloat {
-        (UIScreen.main.bounds.width - 32) * appearance.width.fraction
-    }
-
-    private var bubbleColor: Color {
-        // 用户气泡恒定不透明：它是品牌色，"我说的"那一边淡下去会显得没底气。
-        // 助手气泡按材质档位调不透明度（柔和 1.0 / 半磨砂 0.82 / 轻玻璃 0.62）。
-        // 第 282 轮：用户气泡从品牌紫改成深色中性（`userBubble`）。
-        // 满屏紫气泡太吵；"用户=深、助手=浅"一眼能读懂，品牌紫退回可点元素。
-        isUser ? colors.accentFill
-            : YNTheme.assistantBubbleColor(ratio: appearance.material.assistantOpacity)
-    }
-
-    private var bubbleShape: some Shape {
-        let normal = CGFloat(appearance.cornerRadius)
-        // 尾巴角跟着圆角走，但有上限：圆角调到 24 时尾巴仍是 8 左右，
-        // 否则"收窄"这个视觉线索会消失（四角一样圆就看不出朝向）。
-        let tail = min(YNTheme.Radius.bubbleTail, normal / 3)
-        // 同组中间的气泡四角统一；只有最后一条朝说话人一侧收出尾巴。
-        let bottomLeading = isUser ? normal : (isLastOfGroup ? tail : normal)
-        let bottomTrailing = isUser ? (isLastOfGroup ? tail : normal) : normal
-        return UnevenRoundedRectangle(
-            topLeadingRadius: normal,
-            bottomLeadingRadius: bottomLeading,
-            bottomTrailingRadius: bottomTrailing,
-            topTrailingRadius: normal,
-            style: .continuous
-        )
+    /// ## 为什么共用
+    ///
+    /// v6 里单聊与群聊各写一套气泡几何：单聊走 `ChatAppearance`（可调），
+    /// 群聊写死圆角 18 / 内边距 14×10 / 宽度 72%。
+    /// 于是用户在「气泡外观」里调了圆角，**群里不变** ——
+    /// 设置说"改气泡"，却只对一半对话生效。
+    ///
+    /// 现在两边共用一份：几何、配色、尾巴规则都只有一处实现。
+    private var bubbleStyle: ChatBubbleStyle {
+        ChatBubbleStyle(appearance: appearance,
+                        isUser: isUser,
+                        isLastOfGroup: isLastOfGroup,
+                        pageBackground: YNTheme.pageBackgroundColor)
     }
 
     private var accessibilityLabel: String {
@@ -1650,31 +1607,14 @@ private struct ChatComposer: View {
     /// 重跑时匹配的调用才执行（拒绝则把「用户拒绝」回灌给模型）。
     ///
     /// 所以这张卡的两个按钮都不是"关掉弹窗"：它们会真的重跑那一轮。
+    /// 写入确认卡（与群聊共用 `ChatConfirmationCard`）。
     private func confirmationCard(_ pending: ChatSession.ToolConfirmation) -> some View {
-        VStack(alignment: .leading, spacing: YNTheme.Space.sm) {
-            Label("需要你确认", systemImage: "hand.raised.fill")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(colors.textPrimary)
-            Text(pending.summary)
-                .font(.caption)
-                .foregroundStyle(colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: YNTheme.Space.sm) {
-                Button("拒绝") { model.resolveConfirmation(approve: false) }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                Button("允许一次") { model.resolveConfirmation(approve: true) }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            colors.surface,
-            in: RoundedRectangle(cornerRadius: YNTheme.Radius.composer, style: .continuous)
+        ChatConfirmationCard(
+            title: "需要你确认",
+            summary: pending.summary,
+            onReject: { model.resolveConfirmation(approve: false) },
+            onApprove: { model.resolveConfirmation(approve: true) }
         )
-        .accessibilityElement(children: .contain)
     }
 
     /// 待发附件的小预览条（第 244 轮）。

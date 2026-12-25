@@ -196,6 +196,15 @@ enum YNTheme {
         })
     }
 
+    /// 压在 `accentFill` 上的文字色（恒为白）。
+    static let onAccentColor = Color.white
+
+    /// 正文色（`label`）。
+    static let primaryTextColor = Color(uiColor: .label)
+
+    /// 页面底色（聊天页是 `systemBackground`；列表页是分组底色）。
+    static let pageBackgroundColor = Color(uiColor: .systemBackground)
+
     // MARK: - 间距（4pt 基网）
 
     enum Space {
