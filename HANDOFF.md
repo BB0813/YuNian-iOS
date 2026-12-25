@@ -15,10 +15,10 @@
 | 项 | 状态 |
 |---|---|
 | 仓库 | `github.com/YueYingQingMeng/YuNian-iOS`，main 分支 |
-| 最新提交 | 见 `git log -1`（第 294 轮：群聊写入确认卡 / 群内语音消息 / 多选删除；MCP 单个工具启用禁用） |
+| 最新提交 | 见 `git log -1`（第 295 轮：v7 UI/UX 完整重构 —— 松石青识别色、消息/通讯录/我 三标签、单聊与群聊合并、聊天组件统一） |
 | 构建 | ✅ 模拟器 + 真机（无签名）都通过 |
 | Rust 测试 | 216 项全过 |
-| iOS 测试 | 941 项全过（74 个测试文件） |
+| iOS 测试 | 955 项全过（75 个测试文件） |
 | 本地关卡 | 35 项全过 |
 | CI | 4 个 job（`4b0a678` 全绿）。⚠️ 2026-12-22 晚 macos-26 runner 紧张时，排队满 15 分钟会被 GitHub 取消 —— 遇到 `cancelled` 且没有 runner 名，直接 `gh run rerun <id> --failed` 重跑即可 |
 
@@ -90,7 +90,8 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 | `3d33ffa` | 收尾 Issue #1：结束原因补中文映射、Anthropic 留空不再回落 800 |
 | `68bc1c5` | **Beta 5（1.0.0 (5)）** + CI 增量构建缓存 |
 | `8470ccb` | 全量排查出的 8 个功能缺陷（群聊上下文 / 主动留言 / 更新检查 / 搜索等） |
-| `9aeaa8a` | **全量 UI/UX 重写 v6「墨与紫」** |
+| 第 295 轮 | **v7 UI/UX 完整重构**（P0 证据 → P1 主题层 → P2 导航与信息架构 → P3 聊天统一 → P4 二级页外壳 → P5 无障碍 → P6 收口）：松石青识别色（每值实算）、删冷紫画布 / 自绘页头 / 自绘抽屉 / 浮层 toast / 外观开关 / 第二强调色、`消息·通讯录·我` 三标签、单聊与群聊合并成一张消息表、聊天气泡与输入栏共用组件、CI 第二遍改真编译期开关 |
+| `9aeaa8a` | **全量 UI/UX 重写 v6「墨与紫」**（已被 v7 取代） |
 | `9a09692` | **Issue #2**：Live Activity 扩展 Bundle ID 被 CI 全局覆盖，侧载失败（改为由 `YUNIAN_BUNDLE_ID` 派生 + 组装断言） |
 | `615924b` | **Beta 6（1.0.0 (6)）** + 我 → 关于 → 意见反馈 |
 | `eba63b8` | FEATURES 状态核对（群聊 / 快捷指令 / 主动留言 / 删除会话）；NEXT-AGENT.md 收敛为 Aru 参考索引 |
@@ -112,26 +113,61 @@ xcodebuild test -project YuNian.xcodeproj -scheme YuNian \
 
 ## 3. UI 现状
 
-### 现行 = v6「墨与紫」（已在 SwiftUI 落地，2026-12-21）
+### 现行 = v7「系统原生 · 一条松石青识别线」（已在 SwiftUI 落地，第 295 轮）
 
-**系统原生骨架 + 一条冷紫识别线。**
-骨架（列表 / 分组 / 导航 / 材质 / 字体 / 无障碍）全部交给系统；
-予念只有四样自有：画布冷紫渐变、`YNPageHeader` 页头、品牌 tint、气泡与抽屉。
+**骨架 100% 交给系统；自有面只剩三样：一条 accent 色族 / 聊天气泡 / 设置行图标块。**
 
-约束见 `ios/DESIGN.md` §0：
+v6 的「冷紫 + 画布 + 自绘页头 + 自绘抽屉 + 浮层 toast + App 内外观开关」整套自绘系统已删。
+每条删除都对着 Apple 原文（逐条引文见 `ios/_apple-docs/hig-2026-12-25.md`）：
 
-- **T1/T2 硬约束**：禁止固定 `Font.system(size:)`，禁止 Light 字重
-- 颜色用系统语义色（`systemGroupedBackground` / `label` / `separator` / `systemRed`…）
-- 组件只有一份实现：`ios/YuNian/Theme/YNPage.swift`（`YNRow` / `YNIconTile` / `YNBadge` /
-  `YNOptionRow` / `YNToast` / `YNInlineNotice` / `YNReasoningBlock` / `YNChatSkeleton` /
-  `YNPageHeaderRow` / `ynPage(anchor:)` / `ynListCanvas()` / `.ynToast($binding)`）
-- 二级页滚动后导航栏接管页名：`YNPageHeader` + `YNNavAnchorState`（页级持有，`List` 会回收行）
+| 删掉的 | 依据 |
+|---|---|
+| `YNCanvas` 冷紫画布（24 处） | HIG dark-mode Q1「Prefer the system background colors.」 |
+| `YNPageHeader` 自绘页头 + 导航锚点（30 处） | HIG toolbars Q1「Use a large title to help people stay oriented」 |
+| `CorridorDrawer` 自绘抽屉 | HIG sidebars Q1「Consider using a tab bar first.」 |
+| `YNToast` 浮层提示 | HIG accessibility Q1「Minimize use of time-boxed interface elements.」 |
+| 首屏错峰入场动画 | HIG motion Q1「avoid adding motion to UI interactions that occur frequently」 |
+| App 内「外观与字号」页 | HIG dark-mode Q2「Avoid offering an app-specific appearance setting.」 |
+| 第二个强调色 `warm` | HIG branding Q1「Apply your app's accent color judiciously.」 |
+
+**颜色**：唯一自定义色是松石青（色相 175°）。每个值都按 WCAG 公式实算，
+实测表在 `ios/DESIGN.md` §1.3 —— **不写「约」「达标」**：
+
+| token | 浅 | 深 | 高对比浅 | 高对比深 |
+|---|---|---|---|---|
+| `accent`（文字/符号/选中） | `#0B534D` | `#4FD1C5` | `#05413C` | `#99F6E4` |
+| `accentFill`（唯一配白字的底） | `#0B534D` | `#0D6059` | `#05413C` | `#0D6059` |
+
+`accent` 与 `accentFill` **必须分开**：深色下 `accent` 是亮青（当文字用），
+亮青压白字只有 1.87:1 —— 读不了；填充态必须是深青，白字才有 ≥ 4.5:1。
+
+**组件只有一份实现**：
+
+- `ios/YuNian/Theme/YNTheme.swift` —— 色板与 token
+- `ios/YuNian/Theme/YNPrimitives.swift` —— `YNRow` / `YNIconTile` / `YNBadge` /
+  `YNUnreadDot` / `YNOptionRow` / `YNSettingsRow` / `YNAvatarRow`
+- `ios/YuNian/Theme/YNPage.swift` —— `ynPage(_:)` / `YNNoticeSection` / `YNInlineNotice` /
+  `YNReasoningBlock` / `YNChatSkeleton`
+- `ios/YuNian/Theme/CompanionAvatar.swift` —— 唯一头像实现
+- `ios/YuNian/Views/Chat/` —— `ChatBubbleStyle` / `ChatSelectionBar` / `ChatConfirmationCard`
+  （单聊与群聊共用）
+
+**导航**：`消息 / 通讯录 / 我` 三个标签。消息列表把**单聊与群聊合并成一张表**
+（分段筛选 全部/单聊/群聊），群聊不再藏在抽屉里。
 
 **用户已明确：照搬 Aru 的信息层级，不照搬它的配色。**
 Aru 研究材料在 `/Users/coldbreeze/Dev/Aru-study/`（2.6GB）。
 **合规边界**：不抄 Aru 的配色 / 资源 / 9,507 条文案；不把文档与 IPA 提交进仓库。
 
 历史原型（Open Design `yunian-native-ui` / `yunian-new-ui`）只作参考，**不再是待办**。
+
+### v7 还没做完的
+
+- **App 图标**：现有 `icon_1024.png` 是**预切了圆角**的（角落是深色底），
+  HIG 要求交付未遮罩方形 + 由系统遮罩；图内还有「予念」二字
+  （HIG `app-icons` 说「Include text only when it's essential」—— 是限制不是绝对禁止）。
+  **美术稿由用户出**，工程侧只做机械合规（全出血方形）。
+- **设计实验室**里的旧配色未跟 v7 同步（独立 target，不影响生产）。
 
 ### 设计实验室
 
@@ -216,8 +252,11 @@ Aru 研究材料在 `/Users/coldbreeze/Dev/Aru-study/`（2.6GB）。
   `AttributedString(markdown:)` 的 `.inlineOnlyPreservingWhitespace`，失败回落原文（`ChatMarkdown`）
 - **`List` 行里的裸 `Button` 会被多选选择吃掉**：用 `List(selection: $selected)` + `.tag(id)`
 - **`.sheet` 里 `.toolbar` 的闭包可能不触发**：把提交逻辑放到 sheet 内部，用回调通知父视图
-- **抽屉打开时要同时隐藏导航栏和标签栏**：`.toolbar(.hidden, for: .navigationBar)` 与 `.tabBar` 都要
-- **`List` 会回收行**：导航栏锚点这类状态不能放行内，要放页级（`YNNavAnchorState`）
+- **同一个视图只能挂一个可靠的 `.sheet`**：多个 sheet 时 SwiftUI 只呈现其中一个 ——
+  聊天页与通讯录都因此合并成**一个枚举驱动的 `.sheet(item:)`**
+- **同一个视图链上只能有一个 `navigationDestination`**：两个并列时 SwiftUI 只认一个
+  （第 284 轮踩过：「点群聊」点了没反应）—— 消息列表用一个路由枚举
+- **`List` 会回收行**：任何跨行存活的状态都不能放行内
 - **`URLSession.AsyncBytes.lines` 不产出空行**：SSE 靠空行分隔事件，用 `bytes.lines` 解析旧版 MCP SSE 会卡在握手；要按字节自己切行保留空行（`MCPLegacySSE.defaultLineStream`）
 - **Swift 里 `"\r\n"` 是一个 Character**：按 `"\n"` split 拆不开 CRLF（MCP 的 SSE 解析踩过，先归一化行尾）
 - **变量别叫 `runtime`**：`verify_generated_api_usage.py` 会把 `runtime.xxx` 当成对 UniFFI `AgentRuntime` 的调用而报「未声明成员」（MCPToolBridge 里改叫 `mcpRuntime`）
@@ -236,6 +275,12 @@ Aru 研究材料在 `/Users/coldbreeze/Dev/Aru-study/`（2.6GB）。
 - **文件选择器不要用 `UTType(filenameExtension:)`**：未注册扩展名拿到动态类型会让文件被灰掉，用 `[.item]`
 
 ### 构建 / CI
+- **CI 的「第二遍」必须真的走到旧分支**：`YUNIAN_GLASS_STYLE=legacy` 那个环境变量
+  **代码里从来没人读过**（`ios/YuNian` 下没有一处 `ProcessInfo` / `environment[`），
+  那一遍实际是与第一遍逐字节相同的重复运行 —— 第 295 轮改成编译期开关
+  `OTHER_SWIFT_FLAGS="-D YUNIAN_FORCE_LEGACY_UI"`（见 `YNUIFeature.swift`），
+  并把 `verify_ci_workflow.py` 的断言改成**三重**：workflow 传了开关 / 源码定义了开关 /
+  源码真的读了开关（只定义不读 = 又变回空跑）
 - **Issue #2**：`xcodebuild` 命令行的 `PRODUCT_BUNDLE_IDENTIFIER` 会覆盖**所有 target**，
   App 与 `YuNianLiveActivity.appex` 同 ID → 侧载报 `APIInternalError`。
   各 target 的 ID 一律写 `$(YUNIAN_BUNDLE_ID)` 或 `$(YUNIAN_BUNDLE_ID).后缀`；
@@ -259,4 +304,9 @@ Aru 研究材料在 `/Users/coldbreeze/Dev/Aru-study/`（2.6GB）。
 4. **若有真实设备**：验证 Live Activity、语音听感、快捷指令（模拟器覆盖不到）
 
 **不要**在没有明确需求时大改架构。
-**不要**再重做一版 UI —— v6「墨与紫」是现行方案，改它要走 `DESIGN.md` 决策流程。
+**不要**再重做一版 UI —— **v7「系统原生 · 一条松石青识别线」是现行方案**
+（第 295 轮落地），改它要走 `DESIGN.md` 决策流程。
+**不要**在设计文档里写「约」「达标」这种没法核对的颜色描述 —— 每个数字都要实算
+（对照度公式的推导与实测表在 `ios/DESIGN.md` §1.3）。
+**不要**只给 App 内换颜色就说"改好了" —— v7 的判据是**与 Apple 原文逐条对照**
+（摘录在 `ios/_apple-docs/hig-2026-12-25.md`，由 `ios/Tools/fetch_hig.py` 生成可重跑复核）。

@@ -28,7 +28,11 @@ struct ComposerVoiceButton: View {
             Image(systemName: transcriber.state == .listening ? "waveform" : "mic")
                 .font(.body.weight(.medium))
                 .symbolEffect(.variableColor.iterative, isActive: transcriber.state == .listening)
-                .foregroundStyle(transcriber.state == .listening ? colors.accent : colors.accent)
+                // 闲置次级色 / 聆听 accent 色。
+                // ⚠️ v7 之前这里两个分支都是 accent（`warm` 本来就是 accent 的别名），
+                // 于是"正在聆听"在视觉上没有任何区别 —— 现在靠图标（波形 vs 麦克风）
+                // + 颜色 + symbolEffect 三处一起表达状态。
+                .foregroundStyle(transcriber.state == .listening ? colors.accent : colors.textSecondary)
                 .frame(width: 28, height: 28)
                 // ⚠️ 第 248 轮：命中区撑到 44×44 + `contentShape`。
                 // 原来 28×28 且没有 contentShape —— 透明区域不接收点击，

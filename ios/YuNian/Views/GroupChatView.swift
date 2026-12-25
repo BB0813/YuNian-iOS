@@ -595,6 +595,10 @@ struct GroupChatView: View {
                         .font(.body.weight(.medium))
                         .foregroundStyle(mediaEnabled ? c.textSecondary : c.textTertiary)
                         .frame(width: 32, height: 32)
+                        // 命中区撑到 44pt：图标只有 32pt，透明区域不接收点击
+                        // （SwiftUI 只把**绘制内容**当命中区）。
+                        .frame(minWidth: YNTheme.Size.hitTarget,
+                               minHeight: YNTheme.Size.hitTarget)
                         .contentShape(Circle())
                 }
                 .disabled(!mediaEnabled)
@@ -613,6 +617,8 @@ struct GroupChatView: View {
                         .font(.body.weight(.medium))
                         .foregroundStyle(mediaEnabled ? c.textSecondary : c.textTertiary)
                         .frame(width: 32, height: 32)
+                        .frame(minWidth: YNTheme.Size.hitTarget,
+                               minHeight: YNTheme.Size.hitTarget)
                         .contentShape(Circle())
                 }
                 .disabled(!mediaEnabled)

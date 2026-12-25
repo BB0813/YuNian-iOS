@@ -60,6 +60,73 @@ enum MessagesListItem: Identifiable {
         case .group(let group, _): return group.name
         }
     }
+
+    /// 预览文本（最后一条消息的可读形式）。搜索匹配它。
+    var preview: String {
+        switch self {
+        case .chat(let row): return row.preview
+        case .group(_, let summary): return summary?.preview ?? ""
+        }
+    }
+
+    /// 合并两类、按分段筛选、按关键词过滤、按最后消息时间排序。
+    ///
+    /// ## 排序口径
+    ///
+    /// **有消息的按时间倒序，没消息的排最后。**
+    /// 一个从没聊过的群不该因为"建群时间新"就压在一条刚聊过的会话上面 ——
+    /// 用户打开列表找的永远是"最近说过话的那个"。
+    /// 两条都没消息时按名字排，让顺序**稳定**（否则每次刷新顺序会跳）。
+    ///
+    /// ## 搜索口径
+    ///
+    /// 匹配**显示名**与**最后一条正文**，大小写与变音不敏感
+    /// （`localizedStandardContains`）。群的预览同样参与匹配 ——
+    /// 用户记得的是"群里说过的那句话"，不是"群名叫什么"。
+    static func merge(
+        chats: [ConversationRepository.ConvRow],
+        groups: [ConversationRepository.GroupRow],
+        summaries: [Int64: ConversationRepository.GroupSummary],
+        filter: MessagesFilter,
+        query: String
+    ) -> [MessagesListItem] {
+        var items: [MessagesListItem] = []
+        switch filter {
+        case .all, .chats:
+            items += chats.map { .chat($0) }
+        case .groups:
+            break
+        }
+        switch filter {
+        case .all, .groups:
+            items += groups.map { .group($0, summaries[$0.groupId]) }
+        case .chats:
+            break
+        }
+
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !needle.isEmpty {
+            items = items.filter { item in
+                item.name.localizedStandardContains(needle)
+                    || item.preview.localizedStandardContains(needle)
+            }
+        }
+
+        return items.sorted { lhs, rhs in
+            switch (lhs.lastMessageAt, rhs.lastMessageAt) {
+            case let (l?, r?): return l > r
+            case (nil, _?): return false
+            case (_?, nil): return true
+            // 同为"没消息"时按名字排，让顺序**稳定**（否则每次刷新列表都在跳）。
+            //
+            // ⚠️ 用 `localizedStandardCompare` 而不是 `<`：
+            // `<` 比的是 Unicode 码点，"乙"(U+4E59) 会排在 "甲"(U+7532) 前面 ——
+            // 汉字的码点顺序与读音顺序无关，用户看到的是"甲乙丙丁"被排成"乙丙丁甲"。
+            // `localizedStandardCompare` 按当前语言环境排，中文下即拼音序。
+            default: return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            }
+        }
+    }
 }
 
 /// 消息列表顶部的分段筛选。
@@ -386,45 +453,16 @@ struct MessagesListView: View {
     /// 排序口径：**有消息的按时间倒序，没消息的排最后**。
     /// 一个从没聊过的群不该因为"建群时间新"就压在一条刚聊过的会话上面 ——
     /// 用户打开列表找的永远是"最近说过话的那个"。
+    /// 合并单聊与群聊 → 按分段筛选 → 按搜索词过滤 → 按最后消息时间排序。
+    ///
+    /// 抽成纯函数是为了能单测：这段逻辑决定"用户看到的第一条是什么"，
+    /// 而它一旦写错，症状是"列表顺序不对" —— 极难从界面上看出来。
     private func mergedItems() -> [MessagesListItem] {
-        var items: [MessagesListItem] = []
-
-        switch filter {
-        case .all, .chats:
-            items += chats.map { .chat($0) }
-        case .groups:
-            break
-        }
-        switch filter {
-        case .all, .groups:
-            items += groups.map { .group($0, groupSummaries[$0.groupId]) }
-        case .chats:
-            break
-        }
-
-        // 搜索：匹配显示名 / 最后一条正文。群预览也参与匹配。
-        if !query.isEmpty {
-            let needle = query.lowercased()
-            items = items.filter { item in
-                if item.name.lowercased().contains(needle) { return true }
-                switch item {
-                case .chat(let row):
-                    return row.preview.lowercased().contains(needle)
-                case .group(_, let summary):
-                    guard let summary else { return false }
-                    return summary.preview.lowercased().contains(needle)
-                }
-            }
-        }
-
-        return items.sorted { lhs, rhs in
-            switch (lhs.lastMessageAt, rhs.lastMessageAt) {
-            case let (l?, r?): return l > r
-            case (nil, _?): return false
-            case (_?, nil): return true
-            default: return lhs.name < rhs.name
-            }
-        }
+        MessagesListItem.merge(chats: chats,
+                               groups: groups,
+                               summaries: groupSummaries,
+                               filter: filter,
+                               query: query)
     }
 
     // MARK: - 置顶 / 免打扰

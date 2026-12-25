@@ -19,7 +19,9 @@
 | 二级页细调（间距 / 卡片化） | `[-]` 暂缓 | 用户 2026-10-12 明确「二级页还好，暂时不需要调」 |
 | 思考过程显示为英文 | `[-]` 不管 | 用户明确：那句英文**指的是思考过程**（模型自身语言），**正文已经是中文**；会泄漏到会话列表的那个 bug 已修（见 §4 已完成） |
 | QQ / 微信机器人 | `[-]` 不做 | iOS 没有后台常驻进程，Android 那套保活 / 心跳链路无法移植 |
-| 门面页自绘大标题 | `[-]` 不做 | 真机证明会裁掉第一个字（`DESIGN.md` §5）—— 已改用系统 `.largeTitle` |
+| 门面页自绘大标题 | `[-]` 不做 | 真机证明会裁掉第一个字（`DESIGN.md` §5）—— 已改用系统 `.largeTitle`；**第 295 轮进一步把自绘页头整套删除** |
+| App 内的浅色 / 深色 / 字号开关 | `[-]` 不做 | 第 295 轮定：HIG dark-mode Q2「Avoid offering an app-specific appearance setting.」—— 跟随系统外观与动态字体 |
+| App 图标的全出血重绘 | `[~]` **用户会重做** | 第 295 轮：现有图标预切了圆角（角落是深色底），HIG 要求未遮罩方形 + 系统遮罩；用户明确表示**图标由他们重做**，工程侧不擅自动美术稿（把图内「予念」二字糊掉不是程序能保证质量的活）。届时按 `ios/_apple-docs/hig.md` 的 app-icons 一节验收 |
 | 列表行使用 `YNAvatarHalo` | `[-]` 不做 | 它是 1.62× 溢出绘制，在列表行里会挤压同行内容（`DESIGN.md` §8.1） |
 | 装饰层放进与内容并列的 `ZStack` | `[-]` 禁止 | 会参与父容器尺寸计算（真机事故：整页被撑到 520pt，`DESIGN.md` §3.2） |
 
@@ -61,10 +63,10 @@
 | D3 | `[x]` **消息多选 / 批量删除** | 已完成（第 252 轮）：长按进入多选，批量删除 | 中 | 单测 + 真机 |
 | D4 | `[x]` **语音输入** | 已完成（第 245 轮）：`SpeechTranscriber` + `VoiceRecordBar` | 中 | 真机 |
 | D5 | `[x]` **发送失败重试** | 已完成（第 246 轮）：错误条上「重试」原样重发 | 小～中 | 单测 + 真机 |
-| D6 | `[x]` **主题 / 字号设置** | 已完成（第 252 轮）：`AppearanceSettingsView`，写 `appearance.theme` / `appearance.fontScale` | 小 | 真机 |
+| D6 | `[~]` **主题 / 字号设置** | **第 295 轮撤销**：App 内的浅色/深色/字号开关已删（HIG dark-mode Q2「Avoid offering an app-specific appearance setting.」）—— 外观改为跟随系统，字号跟随动态字体。`AppearanceSettingsView` 与 `appearance.theme` / `appearance.fontScale` 两个键都已删除（启动时清键）。**注意**：`appearance.fontScale` 曾提供四档字号，现在**没有**替代入口 —— 需要的话只能改系统设置 | 小 | 真机 |
 | D7 | `[x]` **会话置顶 / 免打扰** | 已完成（第 252 轮）：`pinnedIds` / `mutedIds`，存 `app_meta` | 小 | 单测 + 真机 |
 | D8 | `[x]` **长按菜单扩展** | 已完成（第 247 轮）：复制 / 引用 / 重新生成 / 删除 | 小～中 | 真机 |
-| D9 | `[x]` **二级页标题归属** | 已完成（第 285 轮）：页面层的 `.ynNavAnchor("页名")` —— 页头被 `List` 回收时把页名接进导航栏，同时把栏底色打开（否则 34pt 大字还露在毛玻璃后面，两行叠字）。21 个二级页已接 | 中 | 逐页截图；深浅色 |
+| D9 | `[x]` **二级页标题归属** | 第 285 轮的实现（`YNPageHeader` + `YNNavAnchor`）**已被第 295 轮取代**：自绘页头与导航锚点整套删除，改用系统大标题（`.navigationTitle` + 系统自动折叠）。`ynPage(_:)` 不再强制 `.large` —— 系统的 `.automatic` 恰好是「根页大标题、push 详情页 inline」 | 中 | 逐页截图；深浅色 |
 | D10 | `[x]` **全局搜索的三处硬伤** | 已完成（第 285 轮）：①搜索栏 `.navigationBarDrawer(displayMode: .always)` —— 原先要下拉才出现，而这个页面的唯一用途就是搜索，进去只看到一行说明文字；②结果点进会话后**落到命中的那一条**并高亮 2 秒（`ChatView(focusMessageId:)`），原先落在会话底部等于让用户重找一遍；③时间改走 `MessageTimeFormat`，与聊天分隔线同口径（原先同一条消息在搜索页是「2026年12月12日 14:16」、在聊天页是「12月3日 06:29」）。顺带清掉 `MainPages` 里遗留的未使用 `unreadTotal` | 小 | `MessageTimeFormatTests` 5 项 + 模拟器实测 |
 | D11 | `[x]` **全局搜索不区分群聊与单聊** | 已完成（第 286 轮）：解析逻辑从视图私有方法抽成 `GlobalSearchHit`（可测）。SQL 带出 `LOWER(m.conversationType)`，两个 LEFT JOIN 各带类型条件 —— `companions` 只认 `chat`、`chat_groups` 只认 `group`，id 撞号不再串名；结果行给群命中加「群」标签；导航按 `kind` 分流到 `ChatView` / `GroupChatView`，群聊页同步支持 `focusMessageId`（落位到命中那条 + 高亮 2 秒，命中不在最近 200 条时如实提示）。实测「hello group」现在显示 `NightClub` 并可定位 | 中 | `GlobalSearchHitTests` 3 项（撞号取群名 / 单聊不受影响 / 群解散后名字）+ 模拟器 |
 

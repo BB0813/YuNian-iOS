@@ -81,19 +81,60 @@ def main() -> int:
                 problems.append(f"job {current} 内步骤名重复：{name}")
             per_job_steps[current].add(name)
 
-    # ── 第 180 轮新增：legacy 档那一遍必须存在 ──────────────────
+    # ── 第 180 轮新增、第 295 轮修正：legacy 档那一遍必须存在且真的有效 ──
     #
     # 起因：`#available(iOS 26.0, *)` 在 CI 的 iOS 26 模拟器上恒真，
-    # 所以 **iOS 17–25 那条 `.ultraThinMaterial` 分支 CI 从来没跑过**。
+    # 所以 **iOS 17–25 那条分支 CI 从来没跑过**。
     # 用户要的是"17 与 26 分水岭"，结果一半分支零验证。
     #
-    # 加这条断言是为了防"将来有人（包括我）把第二遍删了"——
-    # 删了不会立刻出问题，只会让一条分支悄悄失去验证。
-    if "YUNIAN_GLASS_STYLE=legacy" not in text:
+    # ⚠️ 第 295 轮修正：原来这一遍传的是环境变量 `YUNIAN_GLASS_STYLE=legacy`，
+    # 但**代码里从头到尾没有任何地方读它** —— `ios/YuNian` 下没有一处
+    # `ProcessInfo` / `environment[`。那一遍实际是与第一遍逐字节相同的重复运行，
+    # 花了整整一遍测试的时间，验证了零件事。
+    #
+    # 现在改成**编译期开关** `YUNIAN_FORCE_LEGACY_UI`：
+    # `ios/YuNian/Theme/YNUIFeature.swift` 里用它把新路编译成死代码，
+    # 第二遍跑的确实是 iOS 17–25 的实现。
+    #
+    # 所以这里断言的是**三件事同时成立**，缺一件就等于没验证：
+    #   ① workflow 里第二遍存在，且传了 `YUNIAN_FORCE_LEGACY_UI`；
+    #   ② 源码里**有**这个编译期开关；
+    #   ③ 源码里**真的读**了它（否则又变回空跑）。
+    if "YUNIAN_FORCE_LEGACY_UI" not in text:
         problems.append(
-            "workflow 缺少 YUNIAN_GLASS_STYLE=legacy 那一遍测试 —— "
+            "workflow 缺少 YUNIAN_FORCE_LEGACY_UI 那一遍测试 —— "
             "iOS 17-25 分支将零验证（第 180 轮加的，别删）"
         )
+
+    swift_dir = REPO_ROOT / "ios/YuNian"
+    if not swift_dir.exists():
+        problems.append("找不到 ios/YuNian，无法核对 legacy 编译期开关")
+    else:
+        swift_sources = [
+            p for p in swift_dir.rglob("*.swift")
+            if "Generated" not in p.parts
+        ]
+        # ② 有没有被定义（`#if YUNIAN_FORCE_LEGACY_UI` 或同名常量）
+        defines_flag = any(
+            "YUNIAN_FORCE_LEGACY_UI" in p.read_text(encoding="utf-8")
+            for p in swift_sources
+        )
+        # ③ 有没有被真的**读**到（`forceLegacy` / `liquidGlassAvailable` 之类）
+        #    —— 只定义不读等于没开。
+        reads_flag = any(
+            "forceLegacy" in p.read_text(encoding="utf-8")
+            for p in swift_sources
+        )
+        if not defines_flag:
+            problems.append(
+                "源码里没有 YUNIAN_FORCE_LEGACY_UI 编译期开关 —— "
+                "workflow 的第二遍传了它也没用（那是第 295 轮之前空跑的原因）"
+            )
+        if defines_flag and not reads_flag:
+            problems.append(
+                "源码里定义了 YUNIAN_FORCE_LEGACY_UI 却没有任何地方读它 —— "
+                "第二遍仍然是空跑"
+            )
 
     # ── Issue #2 回归断言：Bundle ID 只能通过 YUNIAN_BUNDLE_ID 派生 ──────
     #

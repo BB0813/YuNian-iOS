@@ -1412,6 +1412,10 @@ private struct MessageBubble: View {
                         .foregroundStyle(.white)
                         .frame(width: 36, height: 36)
                         .background(.black.opacity(0.45), in: Circle())
+                        // 命中区 44pt（视觉仍是 36pt 的圆）——
+                        // 图标周围的透明区域不接收点击，44 是 HIG 的下限。
+                        .frame(minWidth: YNTheme.Size.hitTarget,
+                               minHeight: YNTheme.Size.hitTarget)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -1807,9 +1811,16 @@ private struct ChatComposer: View {
         .accessibilityLabel("发送")
     }
 
+    /// 停止生成按钮。
+    ///
+    /// iOS 26 起系统给按钮自动加 Liquid Glass；iOS 17–25 只能用 `.bordered`。
+    /// 走 `YNUIFeature` 而不是直接写 `#available` —— CI 的第二遍用编译期开关
+    /// 强制走旧路径，这条路才真的被验证到（见 `YNUIFeature` 的注释）。
     @ViewBuilder
     private var stopButton: some View {
-        if #available(iOS 26.0, *) {
+        // ⚠️ 两半都要：`#available` 给编译器（`glass` 是 iOS 26 API），
+        // `!forceLegacy` 给运行时（CI 第二遍要走的正是 iOS 17–25 那条路）。
+        if #available(iOS 26.0, *), YNUIFeature.liquidGlassAvailable {
             Button(action: model.stopGenerating) {
                 Image(systemName: "stop.fill")
                     .font(.subheadline.weight(.semibold))
