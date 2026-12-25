@@ -49,11 +49,14 @@ struct AppearanceCustomizeView: View {
 
             Section {
                 // 分段控件：气泡 / 文字。
-                // ⚠️ 它自己已经带 `.pickerStyle(.segmented)`，这里不要再加一次 ——
-                // 系统对同一个 picker 施加两次样式会以不可预测的方式渲染。
+                //
+                // ⚠️ `.pickerStyle(.segmented)` **必须显式写**：
+                // `Form` 里的 `Picker` 默认是**菜单**样式（右侧一个 ⌄），
+                // 不是分段控件 —— 不写就会渲染成下拉菜单。
                 Picker("", selection: $tab) {
                     ForEach(Tab.allCases) { Text($0.title).tag($0) }
                 }
+                .pickerStyle(.segmented)
             }
 
             switch tab {
@@ -158,11 +161,14 @@ struct AppearanceCustomizeView: View {
                       display: String(format: "%.0f%%", appearance.paddingScale * 100),
                       c: c)
 
-            sliderRow("浮起感",
-                      value: binding(\.lift),
-                      range: ChatAppearance.liftRange,
-                      display: String(format: "%.0f%%", appearance.lift * 100),
-                      c: c)
+            // ⚠️ v7：**「浮起感」滑杆删掉了**。
+            //
+            // 气泡不再投影（内容层靠底色分层，见 `DESIGN.md` §8 反模式 7），
+            // 于是 `lift` 这个字段**不再有任何视觉作用** ——
+            // 一个拨了没反应的开关比没有开关更糟：用户以为它在控制什么，
+            // 实际什么也没发生。
+            //
+            // 字段与默认值**保留**（`ChatAppearanceTests` 锁住它们，旧存档里也有这个键）。
 
             label("宽度", c)
             Picker("", selection: binding(\.width)) {
