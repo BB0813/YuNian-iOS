@@ -82,6 +82,18 @@ struct GroupChatView: View {
         var remaining: [GroupChatOrchestrator.Member]
         var text: String
         var attachment: MessageAttachment?
+        /// 这一轮是「重新生成」而不是用户发的新消息。
+        ///
+        /// ## 为什么要有这个标记
+        ///
+        /// `turnIndex` 决定**下一轮从哪个成员开始说话**（轮转起点）。
+        /// 用户发一条新消息 = 一整轮 → 跑完该 `turnIndex += 1`，
+        /// 下一轮换个成员起头（免得永远是同一个人先说）。
+        ///
+        /// 但「重新生成」**不是新一轮** —— 用户没发新消息，
+        /// 只是让刚才那个人重说一遍。轮转起点不该动，
+        /// 否则用户会发现"我重新生成了一下，下一条消息的发言人顺序变了"。
+        var isRegenerate: Bool = false
     }
 
     /// 群内语音消息（B）：录音器与播放器与单聊同一套类型，规则只有一份。
@@ -325,6 +337,16 @@ struct GroupChatView: View {
                                     Label("引用", systemImage: "quote.opening")
                                 }
                                 .disabled(pendingTurn != nil)
+                                // 「重新生成」：只给**最后一条**成员回复 ——
+                                // 与单聊同一口径（重生成更早的回复会打乱群里的发言顺序）。
+                                if let last = lastRegenerableRow, last.messageId == row.messageId {
+                                    Button {
+                                        regenerate(row)
+                                    } label: {
+                                        Label("重新生成", systemImage: "arrow.clockwise")
+                                    }
+                                    .disabled(running || pendingTurn != nil)
+                                }
                                 Button(role: .destructive) {
                                     deleteTarget = row
                                 } label: {
@@ -829,6 +851,86 @@ struct GroupChatView: View {
         draft = quoted + draft
     }
 
+    /// 最后一条可以重新生成的成员回复。
+    ///
+    /// 必须是**成员**的消息（用户自己说的没有"回复"可重生成），
+    /// 而且是最后一条 —— 重生成更早的回复会让群里的发言顺序错乱
+    /// （后面的成员已经基于那条回复说过话了）。
+    private var lastRegenerableRow: MessageRepository.HistoryRow? {
+        history.last(where: { !$0.isFromUser })
+    }
+
+    /// 重新生成最后一条成员回复。
+    ///
+    /// ## 为什么不能照抄单聊的 `regenerateLastReply`
+    ///
+    /// 单聊是"删掉最后那条助手回复 → 重发它前面那条用户消息"。
+    /// 群里不一样：那条回复是**某一个成员**说的，而这个成员是按
+    /// `GroupChatOrchestrator.speakingOrder` 的轮转顺序排出来的 ——
+    /// 把整个群重跑一遍会让所有成员再说一次，而他们其实已经说过了。
+    ///
+    /// 这里的口径是：**只让最后说话的那个成员重说一遍**。
+    /// 删掉他那条回复 → 用同一个成员、同一个 session 重新发一次原话。
+    private func regenerate(_ row: MessageRepository.HistoryRow) {
+        guard !running, pendingTurn == nil, !groupMissing else { return }
+        guard let repo = environment.messages else {
+            notice = "群聊历史读不到（数据库未就绪），本次未重新生成"
+            return
+        }
+        // 找到他前面最近的一条用户消息 —— 那才是他要回应的内容。
+        guard let index = history.firstIndex(where: { $0.messageId == row.messageId }),
+              let lastUser = history[..<index].last(where: { $0.isFromUser }),
+              !lastUser.content.isEmpty
+        else {
+            notice = "找不到可以重新生成的那句话"
+            return
+        }
+        // 找到说这句话的成员。
+        guard let member = members.first(where: { $0.id == row.senderId }) else {
+            notice = "这位成员已经不在群里，无法重新生成"
+            return
+        }
+        // 删掉那条旧回复（连带附件与同回合的思考过程行）。
+        // 删失败就别发 —— 否则旧回复还在，又会多一条。
+        guard GroupMessageDeletion.delete(row: row, repository: repo) else {
+            notice = "上一轮回复删除失败，请重试"
+            return
+        }
+        reload()
+
+        running = true
+        notice = nil
+        let text = lastUser.content
+        Task {
+            let session = GroupChatOrchestrator.makeMemberSession(
+                groupId: groupId, speaker: member, repository: repo
+            )
+            await session.send(text, attachment: nil, in: environment,
+                               insertUserMessage: false,
+                               appendUserMessage: false)
+            // 停在确认门：与 `speak` 同一套处理（保留 session 等用户决定）。
+            if let pending = session.pendingConfirmation {
+                if !isActive {
+                    session.abandonConfirmation(in: environment)
+                    running = false
+                    return
+                }
+                pendingTurn = PendingTurn(member: member, session: session,
+                                         pending: pending, remaining: [],
+                                         text: text, attachment: nil,
+                                         isRegenerate: true)
+                running = false
+                reload()
+                return
+            }
+            if let error = session.lastError, !error.isEmpty {
+                notice = "\(member.name)：\(error)"
+            }
+            running = false
+            reload()
+        }
+    }
+
     /// 删除一条群消息（含附件与同回合的思考过程行）。
     private func deleteMessage(_ row: MessageRepository.HistoryRow) {
         guard let repo = environment.messages else { return }
@@ -1115,6 +1217,15 @@ struct GroupChatView: View {
                 firstFailure = "\(turn.member.name)：\(failure)"
             }
             reload()
+
+            // 重新生成：**没有后续成员要跑**（就那一个人重说），
+            // 而且轮转起点**不能动** —— 用户没发新消息。
+            if turn.isRegenerate {
+                if let firstFailure { notice = firstFailure }
+                running = false
+                reload()
+                return
+            }
 
             guard let messageRepo = environment.messages else {
                 notice = "群聊历史读不到（数据库未就绪），本次未生成回复"
