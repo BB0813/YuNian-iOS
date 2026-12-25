@@ -1353,6 +1353,66 @@ final class ChatSession: ObservableObject {
         }
     }
 
+    /// 发一条**语音消息**（音频本身，不触发模型回合）。
+    ///
+    /// ## 为什么它不触发回合
+    ///
+    /// 引擎**没有 ASR** —— 它听不见音频。所以「发一条语音」如果硬触发一回合，
+    /// 模型收到的是一条**它听不到的消息**，只会给出驴唇不对马嘴的回应，
+    /// 而用户明明只是发了段语音（那本身是一次完整的表达）。
+    ///
+    /// 与群聊里的语音消息同一口径（`GroupChatView.sendAudio`）：
+    /// 语音是**表达**，不是**提问**。
+    ///
+    /// ## 落库
+    ///
+    /// 正文留空（音频在 `linkString` 里），`type` 记 `AUDIO` ——
+    /// 与群聊、图片路径逐字一致，读取端按 `type` 认出「这是语音」。
+    func sendVoiceMessage(from url: URL, in environment: AppEnvironment) {
+        guard let repo = messageRepository(for: environment) else {
+            lastError = "消息库未就绪"
+            return
+        }
+        guard let attachment = MessageAttachment.fromAudioURL(url) else {
+            lastError = "这段录音读不出来"
+            return
+        }
+        guard let saved = AttachmentStore.save(attachment) else {
+            lastError = "语音保存失败，请重试"
+            return
+        }
+        let duration = Self.mediaDuration(from: saved.url)
+        messages.append(Message(
+            role: .user,
+            text: "",
+            // ⚠️ 参数顺序必须与 `Message` 的属性声明顺序一致
+            // （`imageData` → `timestamp` → `audioURL` → `audioDuration`
+            //   → `videoURL` → `videoDuration`）。
+            timestamp: Date(),
+            audioURL: saved.url,
+            audioDuration: duration
+        ))
+        do {
+            let storedId = try repo.insert(
+                conversationId: companionId ?? 0,
+                conversationType: conversationType,
+                isFromUser: true,
+                senderId: 0,
+                type: MessageProtocol.audioType,
+                content: "",
+                // 与图片一致：空正文不进 FTS —— 搜不到任何有意义的东西。
+                searchContent: "",
+                attachmentFileName: saved.fileName
+            )
+            messages[messages.count - 1].storedId = storedId
+            lastError = nil
+        } catch {
+            // 落库失败不阻断渲染：音频已经在屏幕上了，
+            // 重启后少这一条比"这条挡住下一条"好（与图片落库同一条取舍）。
+            lastError = "语音已发出，但没能保存到历史里"
+        }
+    }
+
     /// 取消当前回合（Rust 侧的 `turn_cancel` 标志会让重试循环中断）。
     func cancel(in environment: AppEnvironment) {
         environment.runtime?.cancelCurrentTurn()

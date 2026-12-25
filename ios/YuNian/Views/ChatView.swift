@@ -1592,6 +1592,10 @@ private struct ChatComposer: View {
     /// 共用一个实例会让两种交互的状态互相踩（例如松手发送时误触发输入条的 onChange）。
     @StateObject private var talkTranscriber = SpeechTranscriber()
     @State private var voiceMode = false
+    /// 语音**消息**模式（录一段真的音频发出去），与「语音对话」是两件事。
+    @State private var voiceMessageMode = false
+    /// 录音器（语音消息用；与「语音对话」的转文字器是两个实例）。
+    @StateObject private var recorder = VoiceRecorder()
 
     // ⚠️ 第 234 轮：这里原来有两个 `@State` + 两个 `.sheet`（画一张 / 上下文账本），
     // 用户反馈「根本点不开」。根因有两条，都在这层：
@@ -1710,13 +1714,32 @@ private struct ChatComposer: View {
                     },
                     onCancel: { voiceMode = false }
                 )
+            } else if voiceMessageMode {
+                // 语音**消息**（第 295 轮）：录一段真的音频发出去。
+                //
+                // ⚠️ 与「语音对话」的区别：语音对话是**转文字**后送给模型
+                // （引擎没有 ASR，它听不见音频）；语音消息是**音频本身**——
+                // 落盘、可回放，但模型同样听不见（所以不触发回合，
+                // 与群里的语音消息同一口径：语音本身就是一次表达）。
+                VoiceRecordBar(
+                    colors: colors,
+                    recorder: recorder,
+                    onFinish: { url, _ in
+                        voiceMessageMode = false
+                        model.sendVoiceMessage(url)
+                    },
+                    onCancel: { voiceMessageMode = false }
+                )
             } else {
             HStack(alignment: .bottom, spacing: YNTheme.Space.sm) {
                 // 第 244 轮：附件入口。此前输入栏只有文本框和发送按钮。
                 ComposerAttachButton(
                     colors: colors,
                     onPicked: { model.pendingAttachment = $0 },
-                    onError: { model.reportError($0) }
+                    onError: { model.reportError($0) },
+                    // 语音消息入口（与群聊同一口径）：放在 ＋ 菜单里，
+                    // 不占常驻图标位。
+                    onPickVoiceMessage: { voiceMessageMode = true }
                 )
 
                 // 第 245 轮：语音输入（点）；第 252 轮：长按切录音模式。

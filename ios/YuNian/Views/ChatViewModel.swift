@@ -834,6 +834,17 @@ final class ChatViewModel: ObservableObject {
         markRead()
     }
 
+    /// 发一条**语音消息**（音频本身，不触发模型回合）。
+    ///
+    /// 引擎没有 ASR，它听不见音频 —— 所以语音消息是**表达**不是**提问**，
+    /// 不该触发一轮"我听到了什么"的臆测。详见 `ChatSession.sendVoiceMessage`。
+    func sendVoiceMessage(_ url: URL) {
+        session.sendVoiceMessage(from: url, in: environment)
+        updatePhase()
+        markRead()
+        if let error = session.lastError { reportError(error) }
+    }
+
     /// 回复跑完时，如果 App **不在前台**就发一条本地通知（第 227 轮）。
     ///
     /// ## 为什么要有"不在前台"这个判断

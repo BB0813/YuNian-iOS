@@ -20,6 +20,11 @@ struct ComposerAttachButton: View {
     /// 选好之后回调（已经在后台压好尺寸）。
     let onPicked: (MessageAttachment) -> Void
     let onError: (String) -> Void
+    /// 「语音消息」入口（第 295 轮）：录一段真的音频发出去。
+    ///
+    /// 放在 ＋ 菜单里而不是常驻图标位 —— 语音消息是低频入口，
+    /// 而输入条那点宽度在窄屏上要留给文字（与群里同一口径）。
+    var onPickVoiceMessage: () -> Void = {}
 
     @State private var showSourceDialog = false
     @State private var showPhotoPicker = false
@@ -65,6 +70,13 @@ struct ComposerAttachButton: View {
                     try? await Task.sleep(for: .milliseconds(200))
                     showCamera = true
                 }
+            }
+            // 语音消息：录一段音频发出去（落盘可回放）。
+            Button {
+                log.notice("source = voice message")
+                onPickVoiceMessage()
+            } label: {
+                Label("语音消息", systemImage: "waveform")
             }
             Button("取消", role: .cancel) {}
         }
