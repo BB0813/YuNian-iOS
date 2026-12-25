@@ -69,7 +69,7 @@ struct ImageRequestSheet: View {
                          + "重启 App 也还在。")
                 }
             }
-            .ynListCanvas()
+            .ynPage()
             .navigationTitle("画一张")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

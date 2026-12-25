@@ -114,14 +114,13 @@ struct AppearanceSettingsView: View {
         NavigationStack {
             Form {
             // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeaderRow(kicker: "对话风格", title: "外观与字号")
 
                 effectNoteSection(c)
                 themeSection(c)
                 fontScaleSection(c)
-                YNNoticeSection(text: notice)
+                YNNoticeSection(text: $notice)
             }
-            .ynPage(anchor: "外观与字号")
+            .ynPage("外观与字号")
             .onAppear(perform: load)
         }
     }

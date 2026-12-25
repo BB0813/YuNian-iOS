@@ -84,11 +84,6 @@ struct CompanionReviewView: View {
         let groups = CompanionReviewLogic.groupByDay(filtered)
 
         List {
-            YNPageHeaderRow(
-                kicker: companionName,
-                title: "对话回顾",
-                subtitle: "最近的回复和那一轮的上下文账本（仅本机记录）。"
-            )
 
             if let loadError {
                 Section {
@@ -145,7 +140,7 @@ struct CompanionReviewView: View {
                 }
             }
         }
-        .ynPage(anchor: "对话回顾")
+        .ynPage("对话回顾")
         .searchable(
             text: $query,
             placement: .navigationBarDrawer(displayMode: .always),

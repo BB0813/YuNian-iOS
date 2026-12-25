@@ -31,7 +31,6 @@ struct WorldbookLibraryView: View {
         let enabledCount = books.filter(\.enabled).count
         return List {
             // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeaderRow(kicker: "能力", title: "世界书")
 
             if books.isEmpty {
                 emptySection(c)
@@ -67,7 +66,7 @@ struct WorldbookLibraryView: View {
                 }
             }
         }
-        .ynPage(anchor: "世界书")
+        .ynPage("世界书")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showImporter = true } label: {
@@ -304,7 +303,7 @@ struct WorldbookDetailView: View {
                         Text("不注入")
                     }
                 }
-                YNNoticeSection(text: notice)
+                YNNoticeSection(text: $notice)
             } header: {
                 Text("状态")
             } footer: {
@@ -367,8 +366,6 @@ struct WorldbookDetailView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
         .navigationTitle(book.name)
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
@@ -655,11 +652,9 @@ struct WorldbookImportView: View {
                 }
             }
 
-            YNNoticeSection(text: notice)
+            YNNoticeSection(text: $notice)
         }
         .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
         .navigationTitle("导入世界书")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
@@ -1150,8 +1145,6 @@ private struct EntryEditView: View {
                     Text("顺序小的先注入。禁用的条目不注入但保留在 JSON 里。")
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(YNCanvas())
             .navigationTitle(existing == nil ? "新增词条" : "编辑词条")
             .navigationBarTitleDisplayMode(.inline)
             .tint(c.accent)

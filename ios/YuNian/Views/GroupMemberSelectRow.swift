@@ -35,7 +35,7 @@ struct GroupMemberSelectRow: View {
         return HStack(spacing: 12) {
             CompanionAvatar(avatarURL: companion.avatarUrl,
                             name: companion.name,
-                            size: 30)
+                            size: YNTheme.Size.avatarCompact)
             Text(companion.name)
                 .foregroundStyle(c.textPrimary)
             Spacer(minLength: 0)

@@ -79,7 +79,6 @@ struct BackupView: View {
 
         List {
             // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeaderRow(kicker: "数据", title: "数据与备份")
 
             exportSection
             importSection
@@ -88,7 +87,7 @@ struct BackupView: View {
             statusSection
         }
         .onAppear { reloadAutoBackups() }
-        .ynPage(anchor: "数据与备份")
+        .ynPage("数据与备份")
         // 导出到「文件」
         .fileExporter(
             isPresented: $showExporter,

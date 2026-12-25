@@ -21,13 +21,8 @@ struct MCPListView: View {
     var body: some View {
         let c = YNTheme.palette(scheme)
         List {
-            YNPageHeaderRow(
-                kicker: "AI 能力",
-                title: "MCP 服务",
-                subtitle: "接入外部 MCP Server，让角色在对话里调用它们提供的工具。"
-            )
 
-            YNNoticeSection(text: notice, tint: noticeIsWarning ? c.warning : nil)
+            YNNoticeSection(text: $notice, tint: noticeIsWarning ? c.warning : nil)
 
             Section {
                 if servers.isEmpty {
@@ -95,7 +90,7 @@ struct MCPListView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .ynPage(anchor: "MCP 服务")
+        .ynPage("MCP 服务")
         .onAppear { reload() }
         .task { await refresh() }
     }
@@ -256,13 +251,8 @@ struct MCPServerEditView: View {
     var body: some View {
         let c = YNTheme.palette(scheme)
         List {
-            YNPageHeaderRow(
-                kicker: existing == nil ? "MCP 服务" : "编辑",
-                title: existing == nil ? "添加 MCP 服务" : (existing?.name.isEmpty == false ? existing!.name : "编辑服务"),
-                subtitle: "填写服务端地址；保存后会在后台拉取它的工具清单。"
-            )
 
-            YNNoticeSection(text: notice, tint: noticeIsWarning ? c.warning : nil)
+            YNNoticeSection(text: $notice, tint: noticeIsWarning ? c.warning : nil)
 
             Section {
                 TextField("名称", text: $name)
@@ -491,7 +481,7 @@ struct MCPServerEditView: View {
                 .disabled(probe == .testing)
             }
         }
-        .ynPage(anchor: existing == nil ? "添加 MCP 服务" : "编辑服务")
+        .ynPage(existing == nil ? "添加 MCP 服务" : "编辑服务")
         .task {
             guard !didLoadToken else { return }
             didLoadToken = true
@@ -733,13 +723,8 @@ struct MCPImportView: View {
     var body: some View {
         let c = YNTheme.palette(scheme)
         List {
-            YNPageHeaderRow(
-                kicker: "MCP 服务",
-                title: "从 JSON 导入",
-                subtitle: "粘贴一份 MCP 配置 JSON；支持标准 mcpServers 形状与本 App 的数组格式。"
-            )
 
-            YNNoticeSection(text: notice, tint: noticeIsWarning ? c.warning : nil)
+            YNNoticeSection(text: $notice, tint: noticeIsWarning ? c.warning : nil)
 
             Section {
                 TextEditor(text: $text)
@@ -767,7 +752,7 @@ struct MCPImportView: View {
                 .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .ynPage(anchor: "从 JSON 导入")
+        .ynPage("从 JSON 导入")
     }
 
     private func importJSON() {

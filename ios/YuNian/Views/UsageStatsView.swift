@@ -28,7 +28,6 @@ struct UsageStatsView: View {
 
         List {
             // 第 270 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeaderRow(kicker: "用量", title: "Token 消耗")
 
             if stats.hasAnyData {
                 overviewSection(c)
@@ -39,7 +38,7 @@ struct UsageStatsView: View {
             }
             maintenanceSection(c)
         }
-        .ynPage(anchor: "Token 消耗")
+        .ynPage("Token 消耗")
         .onAppear(perform: reload)
         .confirmationDialog("清理 90 天前的用量记录？",
                             isPresented: $confirmClearOld, titleVisibility: .visible) {

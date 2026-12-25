@@ -22,7 +22,6 @@ struct ReplyLanguageView: View {
         let c = YNTheme.palette(scheme)
         return List {
             // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeaderRow(kicker: "对话风格", title: "回复语言")
 
             Section {
                 ForEach(ReplyLanguage.allCases) { option in
@@ -55,9 +54,9 @@ struct ReplyLanguageView: View {
                 """)
             }
 
-            YNNoticeSection(text: notice)
+            YNNoticeSection(text: $notice)
         }
-        .ynPage(anchor: "回复语言")
+        .ynPage("回复语言")
         .onAppear(perform: load)
     }
 

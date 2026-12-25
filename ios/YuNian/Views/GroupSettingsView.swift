@@ -51,12 +51,7 @@ struct GroupSettingsView: View {
             // 大标题是这一页的名字。原来只有导航栏里一个 inline 的「群设置」，
             // 页面上方没有层级，读起来像一张功能清单。
             // 这一页的导航栏本来就有常显的「群设置」（它同时是"保存并退出"
-            // 这一动作的上下文），所以**不加** `.ynNavAnchor` ——
             // 否则滚动后导航栏会从「群设置」跳成群名，同一页里两套标题打架。
-            YNPageHeaderRow(
-                kicker: "群聊",
-                title: savedName.isEmpty ? "未命名群聊" : savedName,
-                subtitle: "\(memberIds.count) 位成员 · 发言顺序每轮轮转")
 
             Section {
                 TextField("群名（可留空）", text: $name)
@@ -122,9 +117,9 @@ struct GroupSettingsView: View {
                 Text("危险操作")
             }
 
-            YNNoticeSection(text: notice, tint: c.warning)
+            YNNoticeSection(text: $notice, tint: c.warning)
         }
-        .ynListCanvas()
+        .ynPage()
         .navigationTitle("群设置")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
@@ -320,8 +315,6 @@ private struct GroupMemberPickerView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
         .navigationTitle("添加成员")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)

@@ -112,7 +112,7 @@ struct VoiceRecordBar: View {
             HStack(spacing: 2) {
                 ForEach(0..<12, id: \.self) { index in
                     Capsule()
-                        .fill(colors.warm)
+                        .fill(colors.danger)
                         .frame(width: 3, height: barHeight(index: index))
                         .animation(.easeOut(duration: 0.1), value: recorder.level)
                 }

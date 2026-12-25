@@ -33,7 +33,6 @@ struct GuideView: View {
         let c = YNTheme.palette(scheme)
         return List {
             // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeaderRow(kicker: "帮助", title: "使用指南")
 
             // 自检项不受搜索影响 —— 它是实时状态，不是文档。
             if query.isEmpty { selfCheckSection(c) }
@@ -52,7 +51,7 @@ struct GuideView: View {
             troubleshootingSection(c)
             diagnosticsSection(c)
         }
-        .ynPage(anchor: "使用指南")
+        .ynPage("使用指南")
         .searchable(text: $query, prompt: "搜指南")
         .tint(c.accent)
         .task { if selfChecks.isEmpty { selfChecks = computeChecks() } }

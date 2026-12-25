@@ -63,7 +63,6 @@ struct AppearanceCustomizeView: View {
             // 40 不够 —— 实测「宽度」选择器与「恢复默认」被压掉一半。
             .padding(.bottom, 120)
         }
-        .background(YNCanvas())
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
         .onAppear(perform: load)
@@ -119,7 +118,7 @@ struct AppearanceCustomizeView: View {
                     .foregroundStyle(c.textPrimary)
                     .padding(.horizontal, 14 * appearance.paddingScale)
                     .padding(.vertical, 10 * appearance.paddingScale)
-                    .background(c.surface.opacity(appearance.material.assistantOpacity),
+                    .background(YNTheme.assistantBubbleColor(ratio: appearance.material.assistantOpacity),
                                 in: previewShape(isUser: false))
                     .frame(maxWidth: previewMaxWidth, alignment: .leading)
                 Spacer(minLength: 0)
@@ -127,7 +126,7 @@ struct AppearanceCustomizeView: View {
         }
         .padding(.vertical, 14)
         .padding(.horizontal, 12)
-        .background(c.surfaceElevated.opacity(0.5),
+        .background(c.fill,
                     in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 

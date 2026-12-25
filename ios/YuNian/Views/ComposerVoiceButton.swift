@@ -28,7 +28,7 @@ struct ComposerVoiceButton: View {
             Image(systemName: transcriber.state == .listening ? "waveform" : "mic")
                 .font(.body.weight(.medium))
                 .symbolEffect(.variableColor.iterative, isActive: transcriber.state == .listening)
-                .foregroundStyle(transcriber.state == .listening ? colors.warm : colors.accent)
+                .foregroundStyle(transcriber.state == .listening ? colors.accent : colors.accent)
                 .frame(width: 28, height: 28)
                 // ⚠️ 第 248 轮：命中区撑到 44×44 + `contentShape`。
                 // 原来 28×28 且没有 contentShape —— 透明区域不接收点击，
@@ -119,7 +119,7 @@ struct VoiceInputStrip: View {
         HStack(spacing: 2.5) {
             ForEach(0..<5, id: \.self) { index in
                 Capsule()
-                    .fill(colors.warm)
+                    .fill(colors.accent)
                     // 中间高两边低：视觉上像一个波形，而不是一条等高柱
                     .frame(width: 3, height: barHeight(index: index))
                     .animation(.easeOut(duration: 0.12), value: transcriber.level)
@@ -234,7 +234,7 @@ struct VoiceConversationBar: View {
             HStack(spacing: 2) {
                 ForEach(0..<5, id: \.self) { index in
                     Capsule()
-                        .fill(colors.warm)
+                        .fill(colors.accent)
                         .frame(width: 3, height: barHeight(index: index))
                         .animation(.easeOut(duration: 0.1), value: transcriber.level)
                 }

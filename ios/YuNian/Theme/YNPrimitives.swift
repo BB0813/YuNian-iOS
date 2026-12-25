@@ -1,47 +1,50 @@
 import SwiftUI
 
-/// 视觉原语（v6）。
+/// 视觉原语（v7）。
 ///
 /// # 这一版的原则
 ///
 /// **能用系统组件就不自绘；必须自绘的那几样，全 App 只有一份实现。**
 ///
-/// v5 的问题不是"自绘太多"，是**同一件事在十几个文件里各写了一遍**：
+/// v6 的问题不是"自绘太多"，是**同一件事在十几个文件里各写了一遍**：
 /// 图标块在设置行、抽屉、群设置里是三套尺寸与圆角；
 /// 行内标签在搜索页是描边、在设置行是纯文字；
 /// 空态在两个页面是自绘大字、在其余二十个页面是 `ContentUnavailableView`；
 /// 提示条在会话列表是圆角矩形、在聊天页是胶囊。
 /// 单看每一屏都成立，并排就露馅。
 ///
-/// v6 把它们收进这个文件，页面只组装、不再各写一份：
+/// v7 把它们收进这个文件，页面只组装、不再各写一份：
 ///
 /// | 组件 | 替代了什么 |
 /// |---|---|
-/// | `YNRow` | 设置行 / 头像行 / 通讯录行 / 会话行的**同一种行语言** |
-/// | `YNIconTile` | 三处各写一遍的"图标 + 品牌浅底方块" |
-/// | `YNBadge` | 描边标签、纯文字徽标、胶囊标签 |
-/// | `YNEmptyState` | 自绘空态（v5 用 52pt 细体，违反 T1/T2）→ 包系统 `ContentUnavailableView` |
-/// | `YNOptionRow` | 回复语言 / 提示词缓存 / 外观等七八个页面各写一遍的单选行 |
-/// | `YNUnreadDot` | 会话行里的未读圆点（含基线对齐） |
+/// | `YNRow` | 设置行 / 头像行 / 会话行 / 通讯录行 / 群行 —— **同一种行语言** |
+/// | `YNIconTile` | 设置行图标块（accentSoft 底 + accent 符号） |
+/// | `YNBadge` | 描边标签、纯文字徽标、胶囊标签（`.plain` / `.tinted` / `.tag`） |
+/// | `YNUnreadDot` | 未读圆点 |
+/// | `YNOptionRow` | 单选行 |
+///
+/// 空态**不归这里管**：直接用系统 `ContentUnavailableView`。
+/// v6 的 `YNEmptyState` 只是个转发壳，而空态的文案与动作每个页面都不同 ——
+///
+/// 转发壳没有收口任何东西，只是多了一层间接。
 ///
 /// ⚠️ 仍需遵守 `DESIGN.md` §8 的反模式清单：
-/// 描边与投影互斥、不用侧边色条、不做渐变文字、不用胶囊标签。
+/// 描边与投影不同时出现、不用侧边色条、不做渐变文字、不用胶囊标签。
 
 // MARK: - 图标块
 
 /// 图标 + 品牌浅底方块。
 ///
-/// 之前它有三份实现：`YNSettingsRow`（34×34 / 圆角 9）、抽屉动作行
-/// （30×30 / 圆角 9）、群设置的删除行（另一套色）。同一类元素三张脸。
-/// 现在只有这一份，尺寸走 `YNTheme.Size`。
+/// **底色只有一种**（`accentSoft`），符号恒为 `accent`：
+/// 「设置行图标块」不是分类色板 —— 每个分类给一个颜色会让设置页变成调色盘
+/// （HIG branding Q1「Using your brand color too broadly can overwhelm your
+/// interface and dilute its impact」）。
 struct YNIconTile: View {
     let systemName: String
-    /// 图标与底块色的语义色。`nil` = 普通入口（品牌色）。
-    var tint: Color?
     var size: CGFloat = YNTheme.Size.iconTile
 
     @Environment(\.colorScheme) private var scheme
-    /// 图标块随动态字体长大（HIG："随字号增大缩放有意义的图标"），
+    /// 图标块随动态字体长大（HIG：「随字号增大缩放有意义的图标」），
     /// 但封顶 1.5× —— 再大就会把列表行撑得比文字还高。
     @ScaledMetric(relativeTo: .body) private var metric: CGFloat = 1
 
@@ -49,15 +52,14 @@ struct YNIconTile: View {
 
     var body: some View {
         let c = YNTheme.palette(scheme)
-        let resolved = tint ?? c.accent
         Image(systemName: systemName)
             // 语义字号：符号随动态字体缩放，不写死 pt（**T1**）
             .font(.body.weight(.medium))
-            .foregroundStyle(resolved)
+            .foregroundStyle(c.accent)
             .frame(width: resolvedSize, height: resolvedSize)
             .background(
                 RoundedRectangle(cornerRadius: YNTheme.Radius.tile, style: .continuous)
-                    .fill(tint == nil ? c.accentSoft : resolved.opacity(0.14))
+                    .fill(c.accentSoft)
             )
             .accessibilityHidden(true)
     }
@@ -114,7 +116,7 @@ struct YNBadge: View {
 
 // MARK: - 统一行
 
-/// **全 App 唯一的行语言**（DESIGN.md §7.1 硬约定 3）。
+/// **全 App 唯一的行语言**（DESIGN.md §7.1 第 3 条）。
 ///
 /// ```
 /// 头像/图标块(44/34) + 标题(body) + 副标题(subheadline/caption)
@@ -128,7 +130,7 @@ struct YNRow: View {
     /// 行的左侧。
     enum Leading {
         /// 图标块（设置 / 动作）
-        case icon(String, tint: Color? = nil)
+        case icon(String)
         /// 头像（人）
         case avatar(url: String?, name: String, size: CGFloat = YNTheme.Size.avatarRow)
         /// 裸 SF Symbol（无底）
@@ -236,8 +238,8 @@ struct YNRow: View {
     @ViewBuilder
     private func leadingView(_ c: YNTheme.Palette) -> some View {
         switch leading {
-        case .icon(let name, let tint):
-            YNIconTile(systemName: name, tint: tint)
+        case .icon(let name):
+            YNIconTile(systemName: name)
         case .avatar(let url, let name, let size):
             CompanionAvatar(avatarURL: url, name: name, size: size)
         case .symbol(let name, let tint):
@@ -276,7 +278,7 @@ struct YNRow: View {
 }
 
 extension View {
-    /// 行分隔线从**文字列**起笔（DESIGN.md §7.1 硬约定 3）。
+    /// 行分隔线从**文字列**起笔（DESIGN.md §7.1 第 3 条）。
     ///
     /// 调用点原来各写一份 `YNTheme.Space.lg + 44 + YNTheme.Space.md`，
     /// 而且第一页写的是 40 而不是 44 —— 那个 40 就是"三张列表对不齐"的根。
@@ -320,13 +322,13 @@ struct YNUnreadDot: View {
 
 /// 单选行：标题 + 一句说明 + 选中对勾。
 ///
-/// 回复语言、提示词缓存、通知、生图、外观……七八个页面都各写了一份
+/// 回复语言、提示词缓存、生图、外观……七八个页面都各写了一份
 /// 「Button + VStack(标题/说明) + Spacer + checkmark」。现在只有这一份。
 struct YNOptionRow: View {
     let title: String
     var subtitle: String?
     let isSelected: Bool
-    let action: () -> Void
+    var action: () -> Void
 
     @Environment(\.colorScheme) private var scheme
 
@@ -360,87 +362,13 @@ struct YNOptionRow: View {
     }
 }
 
-// MARK: - 卡片
-
-/// 内容面容器。
-///
-/// ⚠️ **只加投影，不加描边** —— `DESIGN.md` 反模式 7 明写
-/// "1px 描边 + 大范围软投影同时出现"是幽灵卡片。
-/// 需要更强的分层时就换 `surfaceElevated`，不要加第二层阴影。
-struct YNCard<Content: View>: View {
-    var padding: CGFloat = YNTheme.Space.xl
-    var elevated: Bool = false
-    var radius: CGFloat = YNTheme.Radius.container
-    @ViewBuilder var content: () -> Content
-
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        let c = YNTheme.palette(scheme)
-        content()
-            .padding(padding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(c.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .ynElevation(elevated ? YNTheme.Elevation.raised : YNTheme.Elevation.card)
-    }
-}
-
-// MARK: - 头像
-
-/// 头像。**全 App 只有一种形状：圆形**（DESIGN.md §7.1 硬约定 2）。
-///
-/// v5 留着这个包装类型只为了兼容旧调用点；它现在就是 `CompanionAvatar`。
-/// `unread` 参数保留但不影响外观 —— 未读由 `YNUnreadDot` 承担。
-struct YNAvatarHalo: View {
-    let avatarURL: String?
-    let name: String
-    var size: CGFloat = YNTheme.Size.avatarRow
-    var unread: Bool = false
-
-    var body: some View {
-        CompanionAvatar(avatarURL: avatarURL, name: name, size: size)
-            .clipShape(Circle())
-            .accessibilityHidden(true)
-    }
-}
-
-// MARK: - 空态
-
-/// 空态：**必须有出路**（`DESIGN.md` 反模式：无出路的空态是反模式）。
-///
-/// v5 的自绘版用了 `Font.system(size: 52, weight: .light)` —— 固定字号（**T1**）
-/// 加细体（**T2**），两条硬约束同时违反，而且与另外二十个页面用的
-/// `ContentUnavailableView` 是两套东西。现在直接包系统的，
-/// 图标、文案、动作区、动态字体、无障碍全由系统负责。
-struct YNEmptyState<Actions: View>: View {
-    let icon: String
-    let title: String
-    let message: String
-    @ViewBuilder var actions: () -> Actions
-
-    var body: some View {
-        ContentUnavailableView {
-            Label(title, systemImage: icon)
-        } description: {
-            Text(message)
-        } actions: {
-            actions()
-        }
-    }
-}
-
-extension YNEmptyState where Actions == EmptyView {
-    init(icon: String, title: String, message: String) {
-        self.init(icon: icon, title: title, message: message) { EmptyView() }
-    }
-}
 
 // MARK: - 兼容旧调用点
 
 /// 设置行：图标 + 标题 + 一句人话解释 + 右侧状态徽标。
 ///
 /// v6 起它是 `YNRow` 的固定形状（图标块 + 标题 + 说明 + 徽标）——
-/// 保留类型名与参数，避免 4 个调用点逐个改。
+/// 保留类型名与参数，避免 31 个调用点逐个改。
 struct YNSettingsRow: View {
     let icon: String
     let title: String
@@ -452,7 +380,7 @@ struct YNSettingsRow: View {
 
     var body: some View {
         YNRow(
-            leading: .icon(icon, tint: iconTint),
+            leading: .icon(icon),
             title: title,
             subtitle: subtitle,
             titleTint: iconTint,
@@ -465,7 +393,7 @@ struct YNSettingsRow: View {
     }
 }
 
-/// 头像行：与 `YNSettingsRow` 同一套行语言，只是左边换成**人**。
+/// 头像行：与 `YNSettingsRow` 同一套行语言，只是左边换成"人"。
 struct YNAvatarRow: View {
     let avatarURL: String?
     let name: String
@@ -477,8 +405,7 @@ struct YNAvatarRow: View {
 
     var body: some View {
         YNRow(
-            leading: .avatar(url: avatarURL, name: isMissing ? "" : name,
-                             size: YNTheme.Size.iconTile),
+            leading: .avatar(url: avatarURL, name: isMissing ? "" : name),
             title: name,
             subtitle: subtitle,
             subtitleFont: .caption,

@@ -88,7 +88,6 @@ struct ImageGenSettingsView: View {
         NavigationStack {
             Form {
             // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeaderRow(kicker: "能力", title: "生图设置")
 
                 channelSection(c)
                 modelSection(c)
@@ -96,7 +95,7 @@ struct ImageGenSettingsView: View {
                 enableSection(c)
                 statusSection(c)
             }
-            .ynPage(anchor: "生图设置")
+            .ynPage("生图设置")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { save() }

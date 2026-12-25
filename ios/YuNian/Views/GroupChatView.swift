@@ -115,7 +115,6 @@ struct GroupChatView: View {
                 composer(c)
             }
         }
-        .background(YNCanvas())
         // 顶栏照 Aru 聊天页的解剖：**主标题 + 一行副标题**（单聊同一套），
         // 右上只有一个 `…` 菜单，不再把「群设置」摆成一个常驻图标 ——
         // 低频入口藏在菜单里，聊天页顶栏留给"这一群是谁"。
@@ -231,11 +230,11 @@ struct GroupChatView: View {
                     if history.isEmpty {
                         // 空态给**出路**：这一屏唯一要做的事就是开口。
                         // v6：改用系统 `ContentUnavailableView`（与单聊、列表页同款）。
-                        YNEmptyState(
-                            icon: "person.3",
-                            title: "群里有 \(members.count) 位",
-                            message: members.map(\.name).joined(separator: "、")
-                        )
+                        ContentUnavailableView {
+                            Label("群里有 \(members.count) 位", systemImage: "person.3")
+                        } description: {
+                            Text(members.map(\.name).joined(separator: "、"))
+                        }
                         .padding(.top, 48)
                     }
 
@@ -321,19 +320,14 @@ struct GroupChatView: View {
                 withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
             }
             .overlay(alignment: .bottom) {
+                // v7：**没有会自动消失的浮层提示** —— 定位说明改成内联行 + 显式关闭
+                // （与单聊同一套，见 HIG accessibility Q1）。
                 if let focusNotice {
-                    // v6：与单聊同一份提示条（原来这里是自绘胶囊）
-                    YNToast(text: focusNotice)
+                    YNInlineNotice(text: focusNotice,
+                                   kind: .info,
+                                   onDismiss: { self.focusNotice = nil })
+                        .padding(.horizontal, YNTheme.Space.lg)
                         .padding(.bottom, 10)
-                        .transition(.opacity)
-                        .id(focusNotice)
-                        .task(id: focusNotice) {
-                            try? await Task.sleep(nanoseconds: 3_500_000_000)
-                            guard self.focusNotice == focusNotice else { return }
-                            withAnimation(.easeIn(duration: 0.3)) {
-                                self.focusNotice = nil
-                            }
-                        }
                 }
             }
         }
@@ -357,7 +351,7 @@ struct GroupChatView: View {
                                 // 角色已被删掉时空白比假首字好：
                                 // 传「成员」会让头像里出现一个"成"，看着像真有这人。
                                 name: senderCompanion(row.senderId)?.name ?? "",
-                                size: 28)
+                                size: YNTheme.Size.avatarCompact)
                     .padding(.top, 2)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(name(for: row))
@@ -390,10 +384,9 @@ struct GroupChatView: View {
                 .padding(.vertical, 10)
                 // v6：圆角与单聊同一个 token（原来群里是 16、单聊是 18，
                 // 同一个 App 的两种气泡形状）。
-                .background(isUser ? c.userBubble : c.surface,
+                .background(isUser ? c.accentFill : YNTheme.assistantBubbleColor(ratio: 1),
                             in: RoundedRectangle(cornerRadius: YNTheme.Radius.bubble,
                                                  style: .continuous))
-                .ynElevation(isUser ? YNTheme.Elevation.card : YNTheme.Elevation.bubble)
                 .frame(maxWidth: UIScreen.main.bounds.width * 0.72,
                        alignment: isUser ? .trailing : .leading)
 
@@ -459,11 +452,13 @@ struct GroupChatView: View {
             if let turn = pendingTurn {
                 confirmationCard(turn, c)
             }
+            // v7：结果提示一律是**内联行 + 显式关闭**，不再是一行自动消失的小字。
             if let notice {
-                Text(notice)
-                    .font(.caption2)
-                    .foregroundStyle(c.textTertiary)
-                    .padding(.top, 6)
+                YNInlineNotice(text: notice,
+                               kind: .info,
+                               onDismiss: { self.notice = nil })
+                    .padding(.horizontal, YNTheme.Space.lg)
+                    .padding(.top, YNTheme.Space.sm)
             }
             if voiceMode {
                 // 群内语音消息（B）：复用 `VoiceRecordBar` + `VoiceRecorder`。

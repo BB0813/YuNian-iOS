@@ -29,10 +29,6 @@ struct ProactiveSettingsView: View {
     var body: some View {
         let c = YNTheme.palette(scheme)
         List {
-            YNPageHeaderRow(
-                kicker: "我",
-                title: "角色主动留言",
-                subtitle: "到点没打开 App，就在你下次打开时补上，并标注原本想说的时间。")
 
             if let loadError {
                 Section { Text(loadError).font(.caption).foregroundStyle(c.warning) }
@@ -69,7 +65,7 @@ struct ProactiveSettingsView: View {
                 """)
             }
         }
-        .ynPage(anchor: "角色主动留言")
+        .ynPage("角色主动留言")
         .task { load() }
     }
 
@@ -126,10 +122,6 @@ struct ProactiveRuleEditorView: View {
     var body: some View {
         let c = YNTheme.palette(scheme)
         List {
-            YNPageHeaderRow(
-                kicker: companion.name,
-                title: "主动留言",
-                subtitle: "到点没打开 App，就在你下次打开时补上这一句。")
 
             Section {
                 Toggle("让「\(companion.name)」主动留言", isOn: $rule.enabled)
@@ -161,8 +153,6 @@ struct ProactiveRuleEditorView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
     }

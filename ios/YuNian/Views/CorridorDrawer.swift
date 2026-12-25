@@ -83,12 +83,13 @@ struct CorridorDrawer: View {
                 .fill(LinearGradient(stops: [
                     .init(color: c.surface, location: 0),
                     .init(color: c.surface, location: 0.45),
-                    .init(color: c.canvasTop, location: 1)
+                    .init(color: c.background, location: 1)
                 ], startPoint: .top, endPoint: .bottom))
                 .ignoresSafeArea()
                 // 投影向右：抽屉是"从左推进来的"，光从右上来。
-                // v6：投影参数收进 `YNTheme.Elevation.drawer`（不再在这里写死）。
-                .ynElevation(YNTheme.Elevation.drawer)
+                // v7：自绘投影只剩这一处（内容层一律不投影）；
+                // **P2 删掉抽屉后这一处也删**。
+                .shadow(color: .black.opacity(0.18), radius: 22, x: 10)
                 // 深色下投影是黑上叠黑 = 看不见，边界会糊掉；
                 // 补一根 0.5pt 的发丝线，只在暗色下承担"这是边缘"的活。
                 // （浅色下它有投影就够了 —— 所以这里跟 colorScheme 走。）
@@ -141,8 +142,8 @@ struct CorridorDrawer: View {
                     // 语义字号（**T1**：不写死 pt），细笔画靠 `.semibold` 而不是小字号
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(c.textTertiary)
-                    .frame(width: YNTheme.Size.hitTargetCompact,
-                           height: YNTheme.Size.hitTargetCompact)
+                    .frame(width: YNTheme.Size.hitTarget,
+                           height: YNTheme.Size.hitTarget)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -210,8 +211,8 @@ struct CorridorDrawer: View {
                         onClose()
                     } label: {
                         HStack(spacing: YNTheme.Space.md) {
-                            YNAvatarHalo(avatarURL: row.avatarUrl, name: row.name,
-                                         size: YNTheme.Size.avatarDrawer, unread: false)
+                            CompanionAvatar(avatarURL: row.avatarUrl, name: row.name,
+                                         size: YNTheme.Size.avatarCompact)
                             Text(row.name)
                                 .font(.subheadline)
                                 .foregroundStyle(c.textPrimary)
@@ -267,7 +268,7 @@ struct CorridorDrawer: View {
             onClose()
         } label: {
             HStack(spacing: YNTheme.Space.md) {
-                YNIconTile(systemName: icon, size: YNTheme.Size.iconTileCompact)
+                YNIconTile(systemName: icon, size: YNTheme.Size.iconTile)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
                         .font(.subheadline)

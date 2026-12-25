@@ -1,28 +1,22 @@
 import SwiftUI
 
-/// 页面外壳、提示条与聊天页共用块（v6）。
+/// 页面外壳与共用块（v7）。
 ///
-/// # 为什么要抽这一层
+/// # v7 相对 v6 改了什么
 ///
-/// 打开任何一个二级页，开头是同一段四行：
+/// | v6 | v7 | 为什么 |
+/// |---|---|---|
+/// | `ynPage(anchor:)`：隐藏系统底色 + 自绘页头 + 导航栏锚点 | `ynPage()`：只做 `.insetGrouped` + 系统大标题 + tint | HIG toolbars Q1「Use a large title to help people stay oriented」；自绘页头与锚点是在解决系统已经解决的问题 |
+/// | `ynListCanvas()`：另一种外壳（画布 + inline 标题） | 删 | 全 App 只剩一种外壳 —— 两种外壳是「同一契约两处维护」的典型 |
+/// | `YNToast` / `.ynToast(_:)`：浮在内容之上、自动消失 | 删 | HIG accessibility Q1「Minimize use of time-boxed interface elements. … Prefer dismissing views with an explicit action.」 |
+/// | `YNNoticeSection(text:)`：不可关的提示行 | `YNNoticeSection(text: Binding<String?>)`：内联状态行，带关闭按钮 | 同一件事（"刚才那一下的结果"）全 App 只有一种形态，且必须能显式关掉 |
 ///
-/// ```swift
-/// .listStyle(.insetGrouped)
-/// .scrollContentBackground(.hidden)
-/// .background(YNCanvas())
-/// .navigationTitle("")
-/// .navigationBarTitleDisplayMode(.inline)
-/// .ynNavAnchor("页名")
-/// .tint(c.accent)
-/// ```
+/// # 为什么「结果提示」不自动消失
 ///
-/// 三十多个页面各写一遍的后果不是"啰嗦"，是**漂移**：
-/// 有的页面漏了 `.scrollContentBackground(.hidden)`（画布被系统灰底盖掉）、
-/// 有的漏了 `.ynNavAnchor`（滚走后导航栏空着）、有的把 `.tint` 写成别的色。
-/// 现在合成一个 `ynPage(anchor:)`，页面只说"我叫什么名字"。
-///
-/// 提示条同理：会话列表用圆角矩形、聊天页用胶囊、群聊用另一种圆角，
-/// 同一个 App 三种"我刚才做了什么"的形状。现在只有 `YNToast`。
+/// 自动消失的提示对用辅助技术的用户是负担 —— HIG accessibility Q1 写得很直白：
+/// 「Views and controls that auto-dismiss on a timer can be problematic for people who
+/// need longer to process information」。所以 v7 的状态行**不设定时器**：
+/// 它一直留在原地，直到用户关掉它、或下一次操作替换掉它的内容。
 
 // MARK: - 页面外壳
 
@@ -30,90 +24,47 @@ extension View {
 
     /// 二级页统一外壳。
     ///
-    /// - Parameter anchor: 页头滚走后接进导航栏的页名；`nil` = 一级页
-    ///   （页头常驻，不接管）。
+    /// 只做四件事：**系统列表样式**、**系统大标题**、**页面名**、**品牌 tint**。
+    /// 页面名由这里给 —— 系统大标题会随滚动折叠成 inline 标题，
+    /// 不需要自绘页头，也不需要导航栏锚点
+    /// （HIG toolbars Q1：large title 会自己 transition）。
     ///
-    /// 内部按顺序做四件事：系统列表样式 → 让出画布 → 导航栏不画重复标题 →
-    /// 页名锚点 + 品牌 tint。**不要**在页面里再写一遍这几行。
+    /// ```swift
+    /// List { … }
+    ///     .ynPage("模型渠道")
+    /// ```
     ///
-    /// 列表样式固定 `.insetGrouped` —— 全 App 没有第二种列表样式
-    /// （`DESIGN.md` §7.1 硬约定 3「列表只有一种行语言」）。
-    func ynPage(anchor: String?) -> some View {
-        modifier(YNPageChrome(anchor: anchor))
-    }
-
-    /// 只统一"列表样式 + 画布 + inline 标题栏 + tint"，**不碰导航标题、不加锚点**。
-    ///
-    /// 给导航栏标题必须常显的页面用（目前只有群设置页：它的导航栏标题同时是
-    /// 「保存并退出」这个动作的上下文，页头滚走后也不能被页名换掉）。
-    func ynListCanvas() -> some View {
-        modifier(YNListCanvasChrome())
-    }
-}
-
-private struct YNListCanvasChrome: ViewModifier {
-    @Environment(\.colorScheme) private var scheme
-
-    func body(content: Content) -> some View {
-        let c = YNTheme.palette(scheme)
-        content
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(YNCanvas())
-            .navigationBarTitleDisplayMode(.inline)
-            .tint(c.accent)
+    /// `title` 传 `nil` = 页面自己另有标题（`.navigationTitle` 在别处）。
+    func ynPage(_ title: String? = nil) -> some View {
+        modifier(YNPageChrome(title: title))
     }
 }
 
 private struct YNPageChrome: ViewModifier {
-    let anchor: String?
-
+    let title: String?
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
-        let c = YNTheme.palette(scheme)
-        let base = content
+        content
             .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(YNCanvas())
-            .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
-            .tint(c.accent)
-        return Group {
-            if let anchor {
-                base.ynNavAnchor(anchor)
-            } else {
-                base
-            }
-        }
+            .navigationBarTitleDisplayMode(.large)
+            .tint(YNTheme.palette(scheme).accent)
+            .modifier(YNPageTitle(title: title))
     }
 }
 
-/// 页头行：`YNPageHeader` + 它在 `List` 里必须带的那三个行修饰符。
-///
-/// 之前每个页面都写：
-///
-/// ```swift
-/// YNPageHeader(kicker: "AI 能力", title: "提示词缓存")
-///     .listRowSeparator(.hidden)
-///     .listRowBackground(Color.clear)
-///     .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
-/// ```
-///
-/// 四个数字也是各写各的（有的页面写 `top: 4`、有的写 `top: 2`）。
-struct YNPageHeaderRow: View {
-    let kicker: String?
-    let title: String
-    var subtitle: String?
+/// 有标题才设标题 —— 避免和页面自己的 `.navigationTitle` 打架
+/// （两个 modifier 同时给标题时，谁生效取决于 SwiftUI 的合并顺序，
+/// 那是不该依赖的东西）。
+private struct YNPageTitle: ViewModifier {
+    let title: String?
 
-    var body: some View {
-        YNPageHeader(kicker: kicker, title: title, subtitle: subtitle)
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: YNTheme.Space.xs,
-                                      leading: YNTheme.Space.xs,
-                                      bottom: YNTheme.Space.sm,
-                                      trailing: YNTheme.Space.xs))
+    func body(content: Content) -> some View {
+        if let title {
+            content.navigationTitle(title)
+        } else {
+            content
+        }
     }
 }
 
@@ -121,103 +72,55 @@ struct YNPageHeaderRow: View {
 
 /// 一条"刚才那一下的结果"（保存成功 / 失败原因）。
 ///
-/// 十七个页面各写了同一段：
+/// **形态只有这一种**（v7 删掉了浮在内容之上的 toast）：
+/// 内联在列表里，**不自动消失**，带一个显式的关闭按钮。
 ///
-/// ```swift
-/// if let notice {
-///     Section { Text(notice).font(.caption).foregroundStyle(c.textSecondary) }
-/// }
-/// ```
+/// - `text` 是 `Binding<String?>`：`nil` 或空串 = 不显示。
+///   传绑定而不是 `String?`，是为了让"关掉"这件事有地方可写 ——
+///   自动消失的提示没有关闭按钮，而 HIG 要求用显式动作关闭。
+/// - `tint`：`nil` = 次级文字；传 `warning` / `danger` 表示这是失败。
 ///
-/// 差异只在色（次级 / 警告）与有没有固定尺寸。收成这一个之后，
-/// "结果提示"在全 App 只有一种长相。
+/// 十七个页面各写一遍提示行时，差异只有"颜色"，其余全一样 ——
+/// 所以它收在这里，页面只管把文字塞进来。
 struct YNNoticeSection: View {
-    let text: String?
-    /// `nil` = 次级色（普通结果）；传 `c.warning` / `c.danger` 表示这是失败。
+    /// 要显示的文字。`nil` 或空串 = 不显示这一行。
+    @Binding var text: String?
+    /// `nil` = 次级色（普通结果）；传 `warning` / `danger` = 失败。
     var tint: Color?
 
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        if let text, !text.isEmpty {
+        if let value = text, !value.isEmpty {
             let c = YNTheme.palette(scheme)
             Section {
-                Text(text)
-                    .font(.caption)
-                    .foregroundStyle(tint ?? c.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-}
+                HStack(alignment: .firstTextBaseline, spacing: YNTheme.Space.sm) {
+                    // T6：图标 + 文字，不只靠颜色。
+                    Image(systemName: tint == nil ? "checkmark.circle" : "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundStyle(tint ?? c.accent)
+                        .accessibilityHidden(true)
 
-// MARK: - 提示条
+                    Text(value)
+                        .font(.footnote)
+                        .foregroundStyle(tint ?? c.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
 
-/// 一条会自己消失的提示。
-///
-/// **形状只有一种**：系统 `.regularMaterial` + 连续圆角。
-/// 它是"刚才那一下的结果"，不是通知、不是按钮 —— 所以不用胶囊
-/// （胶囊在本 App 里只留给真正的按钮）。
-struct YNToast: View {
-    let text: String
+                    Spacer(minLength: YNTheme.Space.sm)
 
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        let c = YNTheme.palette(scheme)
-        Text(text)
-            .font(.footnote)
-            .foregroundStyle(c.textPrimary)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .background(
-                .regularMaterial,
-                in: RoundedRectangle(cornerRadius: YNTheme.Radius.notice, style: .continuous)
-            )
-            .accessibilityAddTraits(.isStaticText)
-    }
-}
-
-extension View {
-    /// 底部提示条（自动消失）。
-    ///
-    /// `text` 是 `Binding<String?>`：写进去就显示，`duration` 秒后自己清回 `nil`。
-    /// 调用点**不需要**再写 `.task { sleep; notice = nil }` —— 那一段在十几个页面
-    /// 里各写了一遍，有的不清、有的清了但不判断值有没有变。
-    func ynToast(_ text: Binding<String?>,
-                 alignment: Alignment = .bottom,
-                 duration: Double = 3,
-                 padding: CGFloat = 24) -> some View {
-        overlay(alignment: alignment) {
-            if let value = text.wrappedValue {
-                YNToast(text: value)
-                    .padding(.bottom, alignment == .bottom ? padding : 0)
-                    .padding(.top, alignment == .top ? padding : 0)
-                    .transition(.opacity)
-                    .id(value)
-                    .task(id: value) {
-                        try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
-                        guard text.wrappedValue == value else { return }
-                        withAnimation(.easeIn(duration: 0.25)) {
-                            text.wrappedValue = nil
-                        }
+                    Button {
+                        text = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(c.textTertiary)
+                            .frame(width: YNTheme.Size.hitTarget,
+                                   height: YNTheme.Size.hitTarget)
+                            .contentShape(Rectangle())
                     }
-            }
-        }
-    }
-
-    /// 只读提示条（调用点自己管生命周期 —— 例如它由 ViewModel 的两个字段拼出来）。
-    func ynToast(text: String?,
-                 alignment: Alignment = .bottom,
-                 padding: CGFloat = 24) -> some View {
-        overlay(alignment: alignment) {
-            if let text {
-                YNToast(text: text)
-                    .padding(.bottom, alignment == .bottom ? padding : 0)
-                    .padding(.top, alignment == .top ? padding : 0)
-                    .transition(.opacity)
-                    .id(text)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("关闭提示")
+                }
             }
         }
     }
@@ -314,7 +217,7 @@ struct YNInlineNotice: View {
     }
 }
 
-// MARK: - 思考过程块
+// MARK: - 思考过程
 
 /// 思考过程（单聊 / 群聊 / 已落地 / 过程态 —— 全部这一个实现）。
 ///
@@ -357,8 +260,8 @@ struct YNReasoningBlock: View {
 
 /// 聊天页首次读历史时的骨架条。
 ///
-/// 用主色的低透明度而不是 `surfaceElevated`：骨架属于"占位内容"，
-/// 而画布与卡片底只差一两级，浅色下**完全看不见** ——
+/// 用主色的低透明度而不是卡片色：骨架属于"占位内容"，
+/// 而系统分组底色与卡片底只差一两级，浅色下**完全看不见** ——
 /// "正在读历史"就会表现成一片空白，比不画骨架更糟。
 struct YNChatSkeleton: View {
     var rows: Int = 3

@@ -52,16 +52,15 @@ struct CharacterCardImportView: View {
         let c = YNTheme.palette(scheme)
         return List {
             // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeaderRow(kicker: "迁移", title: "导入角色卡")
 
             inputSection(c)
             if let preview {
                 previewSection(preview, colors: c)
                 optionsSection(preview, colors: c)
             }
-            YNNoticeSection(text: notice)
+            YNNoticeSection(text: $notice)
         }
-        .ynPage(anchor: "导入角色卡")
+        .ynPage("导入角色卡")
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("取消") { dismiss() }

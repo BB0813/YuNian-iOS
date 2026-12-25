@@ -100,8 +100,6 @@ struct GlobalSearchView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
         .navigationTitle("搜索消息")
         .navigationBarTitleDisplayMode(.inline)
         .tint(YNTheme.palette(scheme).accent)

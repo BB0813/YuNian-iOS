@@ -200,10 +200,9 @@ struct GroupAudioBubble: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .frame(width: width)
-            .background(isUser ? colors.userBubble : colors.surface,
+            .background(isUser ? colors.accentFill : YNTheme.assistantBubbleColor(ratio: 1),
                         in: RoundedRectangle(cornerRadius: YNTheme.Radius.bubble,
                                              style: .continuous))
-            .ynElevation(isUser ? YNTheme.Elevation.card : YNTheme.Elevation.bubble)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

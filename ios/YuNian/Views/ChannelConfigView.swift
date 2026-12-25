@@ -80,7 +80,7 @@ struct ChannelConfigView: View {
             balanceSection
             statusSection
         }
-        .ynListCanvas()
+        .ynPage()
         .navigationTitle(isEditing ? "编辑渠道" : "添加渠道")
         .task { loadOnce() }
         .onChange(of: provider) { _, newValue in

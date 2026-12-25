@@ -35,9 +35,6 @@ struct GroupListView: View {
             // 第 284 轮：kicker 统一成"予念"（另外两页都是品牌名，
             // 只有这里写的是分类名），计数从"没人知道在数什么"的空处
             // 移到副标题。
-            YNPageHeaderRow(kicker: "予念",
-                         title: "群聊",
-                         subtitle: groups.isEmpty ? "还没有群" : "\(groups.count) 个群")
 
             if groups.isEmpty {
                 Section {
@@ -79,9 +76,9 @@ struct GroupListView: View {
                 }
             }
 
-            YNNoticeSection(text: notice)
+            YNNoticeSection(text: $notice)
         }
-        .ynPage(anchor: "群聊")
+        .ynPage("群聊")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -127,7 +124,7 @@ struct GroupListView: View {
         let summary = summaries[group.groupId]
         return HStack(alignment: .top, spacing: YNTheme.Space.md) {
             // 群头像：与角色头像同一套渲染（首字兜底）。
-            YNAvatarHalo(avatarURL: group.avatarUrl, name: group.name, size: 44)
+            CompanionAvatar(avatarURL: group.avatarUrl, name: group.name, size: YNTheme.Size.avatarRow)
 
             VStack(alignment: .leading, spacing: 4) {
                 // ── 上排：群名 ······ 时间 ──
@@ -303,8 +300,6 @@ struct GroupCreatorView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(YNCanvas())
         .navigationTitle("建群")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)

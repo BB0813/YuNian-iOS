@@ -50,7 +50,7 @@ struct TurnReceiptView: View {
             }
             contextOptionsSection(colors: c)
         }
-        .ynListCanvas()
+        .ynPage()
         .navigationTitle(receipt == nil ? "上下文" : "本轮收据")
         .onAppear {
             loadContextSettings()

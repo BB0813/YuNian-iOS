@@ -108,9 +108,6 @@ struct RootView: View {
                 .tag(Tab.me)
         }
         // M6：背景延伸到底栏之下，让系统材质有东西可采样。
-        .background {
-            YNCanvas()
-        }
         // 第 222 轮（真机截图驱动）：**标签栏的选中色要跟品牌色走**。
         // 之前只在各页的 NavigationStack 上设了 `.tint`，而浮动标签栏在
         // TabView 这一层，于是选中项呈现系统蓝 —— 与整屏紫/暖色根本不搭。
@@ -298,8 +295,6 @@ struct AppLockOverlay: View {
     var body: some View {
         let c = YNTheme.palette(scheme)
         ZStack {
-            YNCanvas()
-
             VStack(spacing: YNTheme.Space.lg) {
                 Image(systemName: model.enabled ? "lock.fill" : "exclamationmark.lock")
                     // v6：语义字号 + 无细体（原来 `.system(size: 44, weight: .light)`
@@ -309,7 +304,7 @@ struct AppLockOverlay: View {
                     .accessibilityHidden(true)
 
                 Text(model.enabled ? "予念已锁定" : "无法启用验证")
-                    .font(YNTheme.TextStyle.title)
+                    .font(.title2.weight(.semibold))
                     .foregroundStyle(c.textPrimary)
 
                 if model.authUnavailable {
@@ -355,7 +350,6 @@ struct StartupLoadingView: View {
     var body: some View {
         let c = YNTheme.palette(scheme)
         ZStack {
-            YNCanvas()
             ProgressView()
                 .tint(c.accent)
                 .accessibilityLabel("正在启动")
@@ -372,7 +366,6 @@ struct StartupFailureView: View {
     var body: some View {
         let c = YNTheme.palette(scheme)
         ZStack {
-            YNCanvas()
             VStack(spacing: YNTheme.Space.lg) {
                 // T6：不只靠颜色 —— 图标 + 文字标题共同传达
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -380,11 +373,11 @@ struct StartupFailureView: View {
                     .foregroundStyle(c.danger)
 
                 Text("启动失败")
-                    .font(YNTheme.TextStyle.title)
+                    .font(.title2.weight(.semibold))
                     .foregroundStyle(c.textPrimary)
 
                 Text(message)
-                    .font(YNTheme.TextStyle.callout)
+                    .font(.callout)
                     .foregroundStyle(c.textSecondary)
                     .textSelection(.enabled)
                     .multilineTextAlignment(.center)

@@ -43,7 +43,6 @@ struct ConversationImportView: View {
         let c = YNTheme.palette(scheme)
         return List {
             // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeaderRow(kicker: "迁移", title: "导入聊天记录")
 
             fileSection(c)
             if !conversations.isEmpty {
@@ -51,9 +50,9 @@ struct ConversationImportView: View {
                 targetSection(c)
                 summarySection(c)
             }
-            YNNoticeSection(text: notice)
+            YNNoticeSection(text: $notice)
         }
-        .ynPage(anchor: "导入聊天记录")
+        .ynPage("导入聊天记录")
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("取消") { dismiss() }

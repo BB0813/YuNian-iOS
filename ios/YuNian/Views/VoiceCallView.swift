@@ -26,8 +26,6 @@ struct VoiceCallView: View {
     var body: some View {
         let c = YNTheme.palette(scheme)
         ZStack {
-            YNCanvas().ignoresSafeArea()
-
             VStack(spacing: 0) {
                 header(c)
                 Spacer(minLength: YNTheme.Space.sm)

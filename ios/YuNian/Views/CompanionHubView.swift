@@ -69,7 +69,7 @@ struct CompanionHubView: View {
                 }
             }
         }
-        .ynListCanvas()
+        .ynPage()
         .navigationTitle(companion?.name ?? "角色")
         .toolbar {
             if embeddedInSheet {
@@ -92,7 +92,7 @@ struct CompanionHubView: View {
         Section {
             VStack(spacing: YNTheme.Space.md) {
                 // 与首页/通讯录同一套头像语言（这里是"身份"语义 → 品牌色光晕）
-                YNAvatarHalo(avatarURL: companion.avatarUrl, name: companion.name, size: 76)
+                CompanionAvatar(avatarURL: companion.avatarUrl, name: companion.name, size: YNTheme.Size.avatarHero)
 
                 Text(companion.name)
                     .font(.title3.weight(.semibold))

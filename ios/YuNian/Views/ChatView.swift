@@ -137,19 +137,15 @@ private struct ChatViewContent: View {
                     }
                     .overlay(alignment: .bottom) {
                         VStack(spacing: 8) {
-                            // v6：定位说明与"新消息"按钮都走统一提示条，
-                            // 不再是这里自绘的胶囊（胶囊在本 App 只留给真正的按钮）。
+                            // v7：**没有会自动消失的浮层提示**。
+                            // 定位说明改成内联行 + 显式关闭按钮 ——
+                            // 定时器消失的提示对需要多读一会儿的人不友好
+                            // （HIG accessibility Q1）。
                             if let focusNotice {
-                                YNToast(text: focusNotice)
-                                    .transition(.opacity)
-                                    .id(focusNotice)
-                                    .task(id: focusNotice) {
-                                        try? await Task.sleep(nanoseconds: 3_500_000_000)
-                                        guard self.focusNotice == focusNotice else { return }
-                                        withAnimation(.easeIn(duration: 0.3)) {
-                                            self.focusNotice = nil
-                                        }
-                                    }
+                                YNInlineNotice(text: focusNotice,
+                                               kind: .info,
+                                               onDismiss: { self.focusNotice = nil })
+                                    .padding(.horizontal, YNTheme.Space.lg)
                             }
                             if unseenCount > 0 && !isNearBottom {
                                 newMessagesButton(reader: reader, colors: c)
@@ -210,6 +206,17 @@ private struct ChatViewContent: View {
                 } message: {
                     Text("删除不可撤销。")
                 }
+            }
+
+            // v7：删除结果 / 角色被中断 —— 内联在输入栏**上方**，带关闭按钮。
+            // 不再是浮在页面顶部、3 秒后自己消失的 toast。
+            if let notice = model.notice
+                ?? model.interruptedCompanionName.map({ "\($0) 的回复已中断（同时只支持一位角色生成）" }) {
+                YNInlineNotice(text: notice,
+                               kind: .info,
+                               onDismiss: { model.notice = nil })
+                    .padding(.horizontal, YNTheme.Space.lg)
+                    .padding(.top, YNTheme.Space.sm)
             }
 
             ChatComposer(model: model, colors: c, reduceTransparency: reduceTransparency)
@@ -374,20 +381,6 @@ private struct ChatViewContent: View {
         } message: {
             Text(deletePreview)
         }
-        // 一行会自己消失的提示（删除结果 / 被中断的角色）。
-        // v6：形状与会话列表、群聊页统一（`YNToast`），自动清空仍由 ViewModel 负责
-        // （它同时被 `interruptedCompanionName` 拼出来，不是单一 Binding）。
-        .ynToast(text: model.notice ?? model.interruptedCompanionName.map { "\($0) 的回复已中断（同时只支持一位角色生成）" },
-                 alignment: .top,
-                 padding: YNTheme.Space.sm)
-        // 只读 `ynToast(text:)` 不会自己清 `model.notice` ——
-        // 这里补回原来的 3 秒自动清空（否则删除提示会一直挂在页面顶部）。
-        .task(id: model.notice) {
-            guard let value = model.notice else { return }
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard model.notice == value else { return }
-            model.notice = nil
-        }
         .task { await model.appear() }
         .onDisappear { model.disappear() }
     }
@@ -521,9 +514,9 @@ private struct ChatViewContent: View {
     private func openingState(colors c: YNTheme.Palette) -> some View {
         VStack(spacing: YNTheme.Space.xl) {
             // 圆形头像（系统「信息」的做法，无光晕）
-            YNAvatarHalo(avatarURL: model.companion?.avatarUrl,
+            CompanionAvatar(avatarURL: model.companion?.avatarUrl,
                          name: model.companion?.name ?? "对话",
-                         size: 72)
+                         size: YNTheme.Size.avatarHero)
 
             VStack(spacing: 6) {
                 Text(model.companion?.name ?? "对方")
@@ -1175,7 +1168,7 @@ private struct MessageBubble: View {
                 HStack(spacing: YNTheme.Space.sm) {
                     // 第 284 轮：圆角方块改圆形 —— 通讯录/会话列表都是圆头像，
                     // 聊天页忽然方一下，同一个人在三个地方长三种样子。
-                    CompanionAvatar(avatarURL: nil, name: companionName, size: 26)
+                    CompanionAvatar(avatarURL: nil, name: companionName, size: YNTheme.Size.avatarCompact)
                         .clipShape(Circle())
                     Text(companionName)
                         .font(.caption.weight(.medium))
@@ -1210,29 +1203,10 @@ private struct MessageBubble: View {
                     // 用屏幕宽度折算，与预览页同一个口径。
                     .frame(maxWidth: bubbleMaxWidth,
                            alignment: hasVisualContent ? .center : (isUser ? .trailing : .leading))
-                    // 用户气泡带一层**品牌色淡光**：它是"我"说的话，
-                    // 在深色画布上需要比助手气泡更"跳"一点（tinted shadow，
-                    // 不是黑色阴影 —— 见 DESIGN.md §6.4 Elevation.glow）。
-                    // 浮起感：0 = 完全平的，1 = 现在的观感偏强。
-                    // 只给用户气泡 —— 助手气泡再加阴影会让整屏"浮起来"，
-                    // 长对话里非常吵（Aru 也是只让一侧有）。
-                    // 第 282 轮：用户气泡改深色后，品牌色光晕配上去很怪 ——
-                    // 浮起感改用气泡自己的深色做投影，「浮起感」那个开关仍然有效。
-                    //
-                    // 助手气泡补一层**极淡的中性投影**：画布现在是带色度的浅紫，
-                    // 白色气泡与它几乎同亮度，没有投影就看不出边界（Aru 靠暖底衬白气泡，
-                    // 我们不照搬配色，就用这一层投影把"面"分出来）。
-                    // 图片/表情不套气泡底，也就不给投影。
-                    .ynElevation(
-                        isUser
-                            ? (appearance.lift > 0.01
-                                ? YNTheme.Elevation.glow(colors.userBubble,
-                                                         radius: 4 + 12 * appearance.lift)
-                                : YNTheme.Elevation.Spec(color: .clear, radius: 0, y: 0))
-                            : (hasVisualContent
-                                ? YNTheme.Elevation.Spec(color: .clear, radius: 0, y: 0)
-                                : YNTheme.Elevation.bubble)
-                    )
+                    // v7：**气泡不投影**（Messages 语言）。
+                    // v6 靠"用户气泡带品牌淡光、对方气泡带中性投影"分主次，
+                    // 那是自绘投影在分层 —— 现在靠底色分主次就够了：
+                    // 用户气泡 = accentFill 底、对方气泡 = 中性灰底。
                     .contextMenu {
                     if !message.text.isEmpty, message.imageData == nil, !message.isSticker {
                         Button {
@@ -1538,7 +1512,8 @@ private struct MessageBubble: View {
         // 助手气泡按材质档位调不透明度（柔和 1.0 / 半磨砂 0.82 / 轻玻璃 0.62）。
         // 第 282 轮：用户气泡从品牌紫改成深色中性（`userBubble`）。
         // 满屏紫气泡太吵；"用户=深、助手=浅"一眼能读懂，品牌紫退回可点元素。
-        isUser ? colors.userBubble : colors.surface.opacity(appearance.material.assistantOpacity)
+        isUser ? colors.accentFill
+            : YNTheme.assistantBubbleColor(ratio: appearance.material.assistantOpacity)
     }
 
     private var bubbleShape: some Shape {
@@ -1563,54 +1538,6 @@ private struct MessageBubble: View {
         if message.imageData != nil { return "\(sender)发送了一张图片" }
         if message.isSticker { return "\(sender)发送了一个表情" }
         return "\(sender)：\(message.text)"
-    }
-}
-
-// MARK: - Avatar
-
-struct CompanionAvatar: View {
-    let avatarURL: String?
-    let name: String
-    var size: CGFloat = 40
-
-    var body: some View {
-        // ⚠️ 顺序很重要：先 `frame` 定尺寸，再 `scaledToFill`，
-        // 最后 `clipShape`。若把 `scaledToFill` 写在 `frame` 之前，
-        // 图片会按原始尺寸（这里是 1080×1033）撑开，再被 `frame` 裁掉——
-        // 在列表行里表现为"头像区域是空的"，而 `UIImage(named:)` 明明返回了图片。
-        Group {
-            if let asset = AvatarResolver.assetName(for: avatarURL) {
-                Image(asset)
-                    .resizable()
-                    .scaledToFill()
-            } else if let remote = AvatarResolver.remoteURL(for: avatarURL) {
-                AsyncImage(url: remote) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        placeholder
-                    }
-                }
-            } else {
-                placeholder
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(Circle())
-        .contentShape(Circle())
-        .accessibilityHidden(true)
-    }
-
-    private var placeholder: some View {
-        // 第 282 轮：占位从"灰圆 + 灰字"改成品牌浅底 + 品牌字。
-        // 灰圆在一屏里出现三四次时，整屏就像未加载完的骨架屏。
-        Circle()
-            .fill(YNTheme.brandAccent.opacity(0.14))
-            .overlay {
-                Text(String(name.prefix(1)))
-                    .font(.headline)
-                    .foregroundStyle(YNTheme.brandAccent)
-            }
     }
 }
 

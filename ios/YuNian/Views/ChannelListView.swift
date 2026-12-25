@@ -27,7 +27,6 @@ struct ChannelListView: View {
 
         List {
             // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeaderRow(kicker: "AI 能力", title: "模型渠道")
 
             Section {
                 if configs.isEmpty {
@@ -69,7 +68,7 @@ struct ChannelListView: View {
                 }
             }
         }
-        .ynPage(anchor: "模型渠道")
+        .ynPage("模型渠道")
         .onAppear { reload() }
     }
 

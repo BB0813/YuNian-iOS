@@ -64,7 +64,6 @@ struct SystemConnectionsView: View {
 
         List {
             // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
-            YNPageHeaderRow(kicker: "系统", title: "系统连接")
 
             Section {
                 ForEach(capabilities) { item in
@@ -119,7 +118,7 @@ struct SystemConnectionsView: View {
             toolVisibilitySection
             writeConfirmationSection
         }
-        .ynPage(anchor: "系统连接")
+        .ynPage("系统连接")
         // 每次进入刷新：用户可能刚从系统设置里改完回来。
         .onAppear {
             capabilities = Self.read()

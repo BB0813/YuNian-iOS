@@ -47,7 +47,7 @@ struct NotificationSettingsView: View {
             dailySection(c).disabled(!didLoad)
             limitSection(c)
         }
-        .ynListCanvas()
+        .ynPage()
         .navigationTitle("通知与提醒")
         .task {
             loadSettings()

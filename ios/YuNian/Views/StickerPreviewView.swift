@@ -43,7 +43,7 @@ struct StickerPreviewView: View {
                 factsSection(c)
                 dangerSection(c)
             }
-            .ynListCanvas()
+            .ynPage()
             .navigationTitle("预览")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

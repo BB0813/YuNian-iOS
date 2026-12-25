@@ -71,7 +71,6 @@ struct ContextLedgerView: View {
             .padding(.horizontal, YNTheme.Space.lg)
             .padding(.vertical, YNTheme.Space.md)
         }
-        .background(YNCanvas())
         .navigationTitle("上下文账本")
         .navigationBarTitleDisplayMode(.inline)
         .tint(c.accent)
@@ -96,7 +95,7 @@ struct ContextLedgerView: View {
                     // v6：不再用 `Font.system(size: 34)` —— 那是固定字号（**T1**），
                     // 动态字体调大时这个"全页唯一的大数字"反而不会跟着变大。
                     // `.largeTitle` 就是 34pt Regular，量级不变。
-                    .font(YNTheme.TextStyle.pageTitle.weight(.semibold))
+                    .font(.largeTitle.weight(.semibold))
                     .foregroundStyle(c.textPrimary)
                     .monospacedDigit()
                 Text("Token（本机估算）")
@@ -213,7 +212,7 @@ struct ContextLedgerView: View {
             ("material", "材料", "全部送进请求",
              ledger.admitted.sorted { $0.tokens > $1.tokens }, c.accent),
             ("degraded", "没带上", degradedCaption,
-             ledger.degraded, c.warm),
+             ledger.degraded, c.warning),
             ("na", "本实现没有", "别家有的能力",
              ledger.notApplicable, c.textTertiary),
         ]
@@ -311,7 +310,7 @@ struct ContextLedgerView: View {
             if !channel.sent, let hint = channel.reasonHint {
                 Text(hint)
                     .font(.caption2)
-                    .foregroundStyle(channel.severity == .normal ? c.textTertiary : c.warm)
+                    .foregroundStyle(channel.severity == .normal ? c.textTertiary : c.warning)
                     .padding(.leading, 12)
             }
             if let fix = channel.fixPath {
@@ -357,7 +356,7 @@ struct ContextLedgerView: View {
                 if index > 0 { divider(c) }
                 HStack(alignment: .top, spacing: YNTheme.Space.sm) {
                     Circle()
-                        .fill(c.warm)
+                        .fill(c.warning)
                         .frame(width: 6, height: 6)
                         .padding(.top, 6)
                     VStack(alignment: .leading, spacing: 2) {
@@ -377,7 +376,7 @@ struct ContextLedgerView: View {
                 .padding(.vertical, 12)
             }
         }
-        .background(c.warmSoft,
+        .background(c.fill,
                     in: RoundedRectangle(cornerRadius: YNTheme.Radius.container, style: .continuous))
     }
 
@@ -424,7 +423,7 @@ struct ContextLedgerView: View {
 
     private func dotColorFor(_ channel: ContextLedger.Channel, colors c: YNTheme.Palette) -> Color {
         switch channel.severity {
-        case .actionable, .config: return c.warm
+        case .actionable, .config: return c.warning
         case .normal, .notApplicable, .none: return c.textTertiary
         }
     }

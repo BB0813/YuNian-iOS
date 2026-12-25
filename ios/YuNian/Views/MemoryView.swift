@@ -107,9 +107,6 @@ struct MemoryView: View {
             // 第 270 轮：Aru 的页面骨架（副标题 + 大标题）。
             // 副标题说"看的是谁"，大标题是这一页的名字 —— 之前只有导航栏里
             // 一行小字，页面上方完全没有层级。
-            YNPageHeaderRow(
-                kicker: companionId == nil ? "全部角色" : "这个角色",
-                title: "记忆")
 
             overviewSection(c, memories: scoped)
             ForEach(groups) { group in
@@ -126,9 +123,9 @@ struct MemoryView: View {
                 }
             }
             optionsSection(c)
-            YNNoticeSection(text: notice)
+            YNNoticeSection(text: $notice)
         }
-        .ynPage(anchor: "记忆")
+        .ynPage("记忆")
         .searchable(text: $query, prompt: "搜记忆内容")
         .onAppear(perform: reload)
         .sheet(item: $editingMemory) { memory in
@@ -447,8 +444,6 @@ private struct MemoryEditView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(YNCanvas())
             .navigationTitle("编辑记忆")
             .navigationBarTitleDisplayMode(.inline)
             .tint(c.accent)

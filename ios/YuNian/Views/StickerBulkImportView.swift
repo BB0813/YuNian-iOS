@@ -36,7 +36,7 @@ struct StickerBulkImportView: View {
             previewSection
             if let status { statusSection(status, colors: c) }
         }
-        .ynListCanvas()
+        .ynPage()
         .navigationTitle("批量导入")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {

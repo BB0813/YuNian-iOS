@@ -35,7 +35,6 @@ struct ConversationsView: View {
     @State private var clearTarget: ConversationRepository.ConvRow?
     @State private var notice: String?
     /// 首屏入场动画是否已触发（只跑一次，滚动回来不再重放）。
-    @State private var appeared = false
     /// 左侧抽屉「走廊」（第 272 轮，借 Aru 的主入口结构）。
     @State private var drawerOpen = false
     /// 抽屉里点某一行之后要推的页面。
@@ -83,11 +82,6 @@ struct ConversationsView: View {
         }
     }
 
-    /// 首屏入场的延迟（错峰）。`reduceMotion` 时调用点会跳过动画。
-    private func entryDelay(_ index: Int) -> Double {
-        YNTheme.Motion.entryDelay(index)
-    }
-
     var body: some View {
         let c = YNTheme.palette(scheme)
         let filtered = ConversationRepository.filter(rows, query: query)
@@ -96,17 +90,15 @@ struct ConversationsView: View {
 
         return NavigationStack {
             ZStack {
-                YNCanvas()
-
                 if rows.isEmpty, loadError == nil {
                     // 空态给**出路**（不是"去别处找"那种死胡同文案）：
                     // 一条通向使用指南（三步配置），一条说明去哪选角色。
                     ScrollView {
-                        YNEmptyState(
-                            icon: "bubble.left.and.bubble.right.fill",
-                            title: "还没有对话",
-                            message: "去「通讯录」选一位角色就能开始。第一次用，先看使用指南里的三步配置。"
-                        ) {
+                        ContentUnavailableView {
+                            Label("还没有对话", systemImage: "bubble.left.and.bubble.right.fill")
+                        } description: {
+                            Text("去「通讯录」选一位角色就能开始。第一次用，先看使用指南里的三步配置。")
+                        } actions: {
                             NavigationLink {
                                 GuideView()
                             } label: {
@@ -119,14 +111,10 @@ struct ConversationsView: View {
                     }
                 } else {
                     List {
-                        // 页头（副标题 + 大标题）。v6：行修饰符收进 `YNPageHeaderRow`，
                         // 页面不再各写一遍那三个 listRow*。
-                        YNPageHeaderRow(kicker: "予念",
-                                        title: "对话",
-                                        subtitle: rowsSubtitle)
 
                         Section {
-                            ForEach(Array(ordered.enumerated()), id: \.element.id) { index, row in
+                            ForEach(ordered) { row in
                                 let isPinned = pinnedIds.contains(row.companionId)
                                 let isMuted = mutedIds.contains(row.companionId)
                                 NavigationLink {
@@ -150,12 +138,11 @@ struct ConversationsView: View {
                                               systemImage: isMuted ? "bell" : "bell.slash")
                                     }
                                 }
-                                // 首屏逐个入场（只给第一组、只跑一次；减弱动态效果时不播）
-                                .opacity(appeared ? 1 : 0)
-                                .offset(y: appeared ? 0 : 6)
-                                .animation(reduceMotion ? nil
-                                           : YNTheme.Motion.quick.delay(entryDelay(index)),
-                                           value: appeared)
+                                // v7：**没有首屏逐个入场动画**。
+                                // 列表每次滚动都会重新求值，高频交互上叠动画 =
+                                // "用户要花额外时间去看无关的东西"
+                                // （HIG motion Q1：avoid adding motion to UI interactions
+                                // that occur frequently）。
                                 // 只清理**这个会话**的记录，不动角色 ——
                                 // 与「通讯录」里删角色是两件事，菜单文案要分清。
                                 .swipeActions(edge: .trailing) {
@@ -193,17 +180,12 @@ struct ConversationsView: View {
 
                             }
                         }
+
+                        // v7：操作结果走**内联状态行**（带关闭按钮），不是自动消失的浮层。
+                        YNNoticeSection(text: $notice)
                     }
                     .listStyle(.insetGrouped)
-                    .scrollContentBackground(.hidden)
                     .refreshable { reload() }
-                    // 入场动画触发点：整页出现后置 true（只跑一次）
-                    .onAppear {
-                        guard !appeared else { return }
-                        withAnimation(reduceMotion ? nil : YNTheme.Motion.quick.delay(0.02)) {
-                            appeared = true
-                        }
-                    }
                     // 搜索：名字或最后一条消息（纯函数过滤，有测试）
                     .searchable(text: $query, prompt: "搜索名字或消息")
                     .overlay {
@@ -372,10 +354,11 @@ struct ConversationsView: View {
             }
             .task { reload() }
             .onAppear { reload() }
-            // 操作结果（清空/已读）用一条会自己消失的提示条 ——
+            // 操作结果（清空 / 已读 / 置顶 / 免打扰 / 删除）——
+            // v7：不再用浮在页面底部、几秒后自己消失的 toast，
+            // 改成列表里的**内联状态行 + 显式关闭按钮**
+            // （HIG accessibility Q1：自动消失的提示对需要多读一会儿的人不友好）。
             // 不弹窗打断，也不静默（"点了没反应"与"点了但没生效"看起来是一样的）。
-            // v6：形状与聊天页、群聊页统一（`YNToast`），自动清空也由修饰符负责。
-            .ynToast($notice)
         }
         .tint(c.accent)
     }
@@ -717,16 +700,14 @@ struct ContactsView: View {
         let c = YNTheme.palette(scheme)
         NavigationStack {
             ZStack {
-                YNCanvas()
-
                 if companions.isEmpty, loadError == nil {
                     // 空态给**出路**：直接新建（这是这一屏唯一要做的事）
                     ScrollView {
-                        YNEmptyState(
-                            icon: "person.2.fill",
-                            title: "还没有联系人",
-                            message: "创建一位角色，或导入一张别人做好的角色卡。"
-                        ) {
+                        ContentUnavailableView {
+                            Label("还没有联系人", systemImage: "person.2.fill")
+                        } description: {
+                            Text("创建一位角色，或导入一张别人做好的角色卡。")
+                        } actions: {
                             VStack(spacing: YNTheme.Space.sm) {
                                 Button {
                                     showCreator = true
@@ -750,10 +731,6 @@ struct ContactsView: View {
                     }
                 } else {
                     List {
-                        // 与会话列表同一套页头（`YNPageHeaderRow`）。
-                        YNPageHeaderRow(kicker: "予念",
-                                        title: "通讯录",
-                                        subtitle: "\(companions.count) 位角色")
 
                         Section {
                             ForEach(companions) { companion in
@@ -821,7 +798,6 @@ struct ContactsView: View {
                         }
                     }
                     .listStyle(.insetGrouped)
-                    .scrollContentBackground(.hidden)
                     .refreshable { reload() }
                 }
             }

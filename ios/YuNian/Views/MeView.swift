@@ -70,7 +70,6 @@ struct MeView: View {
                 // 只有这里是渠道状态 —— 读起来像"这个 App 叫已连接"。
                 // 渠道状态本来就有地方说：没配好时个人卡里有感叹号提示，
                 // 配好了「模型渠道」行的右侧就写着服务商名。
-                YNPageHeaderRow(kicker: "予念", title: "我")
 
                 profileCard
                 aiSection
@@ -80,10 +79,7 @@ struct MeView: View {
                 aboutSection
             }
             .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(YNCanvas())
             // ⚠️ 第 222 轮第二次修正：页头交回**系统大标题**。
-            // 自绘页头（`YNPageHeader`）在真机上出现"标题缺字 / 内容被裁"，
             // 所以三个页签统一用系统 `.largeTitle`（34pt 粗体，量级一致、几何由系统保证）。
             // 原来挂在页头上的版本号与渠道状态，移进下面的个人卡（那里本来就是身份位）。
             // 导航栏标题留空：页头已经有大标题。
@@ -148,7 +144,7 @@ struct MeView: View {
         // 不再把版本号、渠道状态、损坏提示全堆在这里（那是设置页的行，不是卡片的活）。
         return Section {
             HStack(spacing: 16) {
-                YNAvatarHalo(avatarURL: nil,
+                CompanionAvatar(avatarURL: nil,
                              name: ownerName.isEmpty ? "我" : ownerName,
                              size: YNTheme.Size.avatarProfile)
 

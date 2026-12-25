@@ -103,7 +103,7 @@
 |---|---|---|---|---|
 | `accent`（文字 / 符号 / 选中态 / 链接） | `#0B534D` | `#4FD1C5` | `#05413C` | `#99F6E4` |
 | `accentFill`（实底 + 白字：主按钮 / 用户气泡） | `#0B534D` | `#0D6059` | `#05413C` | `#0D6059` |
-| `accentSoft`（不透明浅底：图标块 / 选中行底 / 定位高亮） | `#E2EAEA` | `#223232` | `#CFDBDA` | `#344644` |
+| `accentSoft`（不透明浅底：图标块 / 选中行底 / 定位高亮） | `#E2EAEA` | `#274443` | `#CFDBDA` | `#486964` |
 
 `accentSoft` 的配方：`accent` 按 12% 混进**所在行底**（浅色 `#FFFFFF` / 深色 `#1C1C1E`），
 增强对比时比例 ×1.6。**不透明**——运行时 `.opacity()` 在增强对比度下不可控，且它与
@@ -124,7 +124,8 @@
 | `accentFill` 深 `#0D6059` + 白字 | **7.41** | ≥ 7:1（T5） | ✅ |
 | `accentFill` 高对比浅 `#05413C` + 白字 | **11.49** | ≥ 7:1 | ✅ |
 | `accentSoft` 浅 `#E2EAEA` 上压 `accent` 符号 | **7.29** | ≥ 3:1（非文字图形） | ✅ |
-| `accentSoft` 深 `#223232` 上压 `accent` 符号 | **7.17** | ≥ 3:1 | ✅ |
+| `accentSoft` 深 `#274443` 上压 `accent` 符号 | **5.65** | ≥ 3:1 | ✅ |
+| `accentSoft` 高对比浅 `#CFDBDA` / 深 `#486964` 上压 `accent` | **8.10** / **4.79** | ≥ 3:1 | ✅ |
 | 对方气泡浅 `#E5E5EA` + 正文 `#000000` | **16.73** | ≥ 7:1 | ✅ |
 | 对方气泡深 `#2C2C2E` + 正文 `#FFFFFF` | **13.94** | ≥ 7:1 | ✅ |
 | `label` 深 `#FFFFFF` / 卡片 `#1C1C1E` | **17.01** | 系统色 | ✅ |
@@ -204,11 +205,10 @@
 
 | token | 值 | 用途 |
 |---|---|---|
-| `avatarRow` | 44 | 列表行头像（会话 / 通讯录 / 群成员） |
-| `avatarCompact` | 30 | 群成员选择行 |
-| `avatarSpeaker` | 28 | 聊天气泡旁的说话人头像 |
+| `avatarRow` | 44 | 列表行头像（会话 / 通讯录 / 群列表） |
+| `avatarCompact` | 30 | 紧凑头像（群成员选择行 / 抽屉行 / 聊天页说话人头像） |
 | `avatarProfile` | 60 | 设置页顶部个人卡 |
-| `avatarHero` | 72 | 新会话开场大头像 |
+| `avatarHero` | 72 | 新会话开场 / 角色页大头像 |
 | `iconTile` | 34 | 设置行图标块 |
 | `hitTarget` | 44 | 最小命中区 |
 | `unreadDot` | 8 | 未读圆点 |
@@ -270,11 +270,10 @@ iOS 17–25 走 `.continuous` 固定值。
 | `YNBadge` | 同上 | 行内文字徽标（`.plain` / `.tinted` / `.tag`） |
 | `YNUnreadDot` | 同上 | 未读圆点 |
 | `YNOptionRow` | 同上 | 单选行 |
-| `YNEmptyState` | 同上 | 包系统 `ContentUnavailableView` |
 | `YNSettingsRow` / `YNAvatarRow` | 同上 | `YNRow` 的固定形状 |
 | `CompanionAvatar` | `Theme/CompanionAvatar.swift` | 圆形头像（唯一形状，唯一尺寸来源） |
 | `ynPage(_ title:)` | `Theme/YNPage.swift` | 二级页外壳：`.insetGrouped` + 系统大标题 + tint |
-| `YNNoticeSection` | 同上 | 内联状态行（可关闭） |
+| `YNNoticeSection` | 同上 | 内联状态行（**可关闭**：传 `Binding<String?>`，关闭按钮写回 `nil`） |
 | `YNInlineNotice` | 同上 | 聊天流里的内联提示（图标 + 文字 + 动作 + 关闭） |
 | `YNReasoningBlock` | 同上 | 思考过程 |
 | `YNChatSkeleton` | 同上 | 聊天页骨架屏 |
@@ -354,8 +353,9 @@ HIG motion Q1「avoid adding motion to UI interactions that occur frequently」�
 
 单屏看不出，两屏并排就露馅 —— 这五条必须**所有页面一致**：
 
-1. **头像只有一个尺寸族**：`YNTheme.Size.avatar*`（行 44 / 紧凑 30 / 说话人 28 / 资料 60 / 开场 72）。
+1. **头像只有一个尺寸族**：`YNTheme.Size.avatar*`（行 44 / 紧凑 30 / 资料 60 / 开场 72）。
    同一个角色在三处不能是三张不同大小的脸。
+   ⚠️ v6 的文档写着这条、代码里却有 **7 种**尺寸（26/28/30/44/60/72/76）逐个写死 —— v7 才真正落地。
 2. **头像只有一种形状**：圆形。圆角方块只允许出现在"图标"上，不允许出现在人身上。
 3. **列表只有一种行语言**：`YNRow` + `.ynRowSeparator()` + `.ynRowInsets()`。
    禁止某张列表单独用卡片、另一张用裸行。
