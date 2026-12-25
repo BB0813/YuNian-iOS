@@ -104,9 +104,6 @@ struct MemoryView: View {
                                  sort: sort, now: Self.nowMs())
 
         return List {
-            // 第 270 轮：Aru 的页面骨架（副标题 + 大标题）。
-            // 副标题说"看的是谁"，大标题是这一页的名字 —— 之前只有导航栏里
-            // 一行小字，页面上方完全没有层级。
 
             overviewSection(c, memories: scoped)
             ForEach(groups) { group in

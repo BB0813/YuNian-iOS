@@ -38,7 +38,6 @@ struct WorldbookLibraryView: View {
         let c = YNTheme.palette(scheme)
         let enabledCount = books.filter(\.enabled).count
         return List {
-            // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
 
             if books.isEmpty {
                 emptySection(c)

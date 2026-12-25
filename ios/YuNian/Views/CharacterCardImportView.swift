@@ -51,7 +51,6 @@ struct CharacterCardImportView: View {
     var body: some View {
         let c = YNTheme.palette(scheme)
         return List {
-            // 第 271 轮：Aru 的页面骨架（副标题 + 大标题）
 
             inputSection(c)
             if let preview {

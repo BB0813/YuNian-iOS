@@ -22,7 +22,6 @@ struct DiagnosticsView: View {
         let c = YNTheme.palette(scheme)
 
         List {
-            // 第 270 轮：Aru 的页面骨架（副标题 + 大标题）
 
             buildSection
             runtimeSection
