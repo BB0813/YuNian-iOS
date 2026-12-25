@@ -378,6 +378,21 @@ HIG motion Q1「avoid adding motion to UI interactions that occur frequently」�
 | 7 | 二级设置页（统一外壳） | ✅ 第 295 轮：`ynPage(_:)` 统一外壳，标题交给系统的 `.automatic` |
 | 8 | App 图标 | ⏳ **等用户重做**（现有图标预切了圆角，不合规；见 BACKLOG §0） |
 
+### 7.3 验收矩阵（第 295 轮实测）
+
+| 维度 | 怎么测 | 结果 |
+|---|---|---|
+| 浅色 | `simctl ui <udid> appearance light` | ✅ 系统分组底色 + 松石青 accent |
+| 深色 | `appearance dark` | ✅ 同一套 accent 自动换档（深色是亮青 `#4FD1C5`） |
+| 增强对比度 | `increase_contrast enabled` | ✅ accentSoft 混色实测由 `#B6CBC9` 变 `#A6BBB9` —— 档位真的生效了 |
+| AX5 字号 | `content_size accessibility-extra-large` | ✅ 布局纵向堆叠，无截断、无破版 |
+| 减少动态效果 | 模拟器无 `simctl ui` 开关 | ⚠️ **靠代码保证**：v7 已删掉全部装饰性入场动画；`ChatView.scrollToBottom` 读 `accessibilityReduceMotion` 决定是否 `withAnimation` |
+| 降低透明度 | 同上 | ✅ **不再有需要降级的半透明底**：v7 把内容层的运行时 `.opacity()` 全换成系统不透明 fill（见 §8 反模式 6） |
+
+> ⚠️ 增强对比那一栏的实测方法值得记一笔：**看像素，不看"感觉"**。
+> 取 `accentSoft` 的实际混色值对比两轮截图，才能确认档位真的被读到了 ——
+> 只看界面"好像更浓了"是判断不出 `traits.accessibilityContrast` 有没有生效的。
+
 ---
 
 ## 8. 反模式（明令禁止）
