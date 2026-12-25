@@ -199,7 +199,7 @@ Apple HIG `materials` 原文：
 | # | 偏离 | Apple 原文 | 本仓理由与复核 |
 |---|---|---|---|
 | D1 | **聊天页隐藏标签栏** | HIG `tab-bars`：「Make sure the tab bar is visible when people navigate to different sections of your app. If you hide the tab bar, people can forget which area of the app they're in. The exception is when a modal view covers the tab bar.」 | 输入栏 + 键盘 + 标签栏三层 chrome 同时在场，纵向空间被吃掉约 80pt，聊天是沉浸场景。返回上一层时标签栏自动恢复。**复核**：模拟器上从会话返回，确认标签栏回来。 |
-| D2 | **输入栏不注册 `.safeAreaBar`**（用普通 `VStack` + `.safeAreaPadding(.bottom)` + `.bar` 材质） | 本文件 M4：「若确需自绘 bar，注册滚动边缘效果必须用 `.safeAreaBar(edge:)`，不得用 `.safeAreaInset`」 | 两条理由：① `.safeAreaBar` 是 **iOS 26+ API**，本工程部署目标 **iOS 17.0**，走不了单路径；② 本仓已实测三轮失败 —— 第 244/248/249 轮「点不开」，第 236 轮「输入栏活在 `safeAreaBar` 里，那里的按钮命中区不可靠」。**复核**：`ComposerAttachButton.swift` 顶部的失败史表；若上游修好命中区，可重新评估。 |
+| D2 | **输入栏不注册 `.safeAreaBar`**（用普通 `VStack` + `.safeAreaPadding(.bottom)` + `.bar` 材质） | 本文件 M4：「若确需自绘 bar，注册滚动边缘效果必须用 `.safeAreaBar(edge:)`，不得用 `.safeAreaInset`」 | 两条理由：① `.safeAreaBar` 是 **iOS 26+ API**，本工程部署目标 **iOS 17.0** —— 用它就得 `#available` 分叉，正是 CI 第二遍要验证的那条路，等于把一个装饰性收益换成两条要维护的实现；② 本仓已实测三轮失败 —— 第 244/248/249 轮「点不开」，第 236 轮「输入栏活在 `safeAreaBar` 里，那里的按钮命中区不可靠」。**复核**：`ComposerAttachButton.swift` 顶部的失败史表；若上游修好命中区，可重新评估。 |
 
 > 这两条偏离的原文出处见 `_apple-docs/hig-2026-12-25.md` → `tab-bars Q2` 与 `layout Q4`。
 

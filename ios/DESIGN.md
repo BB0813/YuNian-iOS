@@ -255,7 +255,7 @@ iOS 17–25 走 `.continuous` 固定值。
 | 偏离 | 依据 | 复核方式 |
 |---|---|---|
 | **聊天页隐藏标签栏**（HIG tab-bars Q2「Make sure the tab bar is visible when people navigate to different sections of your app.」） | 输入栏 + 键盘 + 标签栏三层 chrome 同时在场，纵向空间被吃掉 80pt；聊天是"沉浸"场景 | 返回上一层时标签栏自动恢复；与系统「信息」App 行为一致 |
-| **输入栏不注册 `.safeAreaBar`（M4）**，用普通 `VStack` + `.safeAreaPadding(.bottom)` + `.bar` 材质 | `.safeAreaBar` 是 iOS 26+ API（部署目标 17.0，走不了单路径）；且本仓已实测三轮失败：第 244/248/249 轮「点不开」，第 236 轮「输入栏活在 `safeAreaBar` 里，那里的按钮命中区不可靠」 | 见 `ComposerAttachButton.swift` 顶部失败史表；若上游修好命中区，可重新评估 |
+| **输入栏不注册 `.safeAreaBar`（M4）**，用普通 `VStack` + `.safeAreaPadding(.bottom)` + `.bar` 材质 | ① `.safeAreaBar` 是 **iOS 26+ API**，而部署目标是 **iOS 17.0** —— 用它就得 `#available` 分叉，正是 CI 第二遍要验证的那条路，等于把一个装饰性收益换成两条要维护的实现；② 本仓已实测三轮失败：第 244/248/249 轮「点不开」，第 236 轮「输入栏活在 `safeAreaBar` 里，那里的按钮命中区不可靠」 | 见 `ComposerAttachButton.swift` 顶部失败史表；若上游修好命中区，可重新评估 |
 
 ---
 
