@@ -68,7 +68,6 @@ struct MeView: View {
                 aiSection
                 systemSection
                 dataSection
-                diagnosticSection
                 aboutSection
             }
             .listStyle(.insetGrouped)
@@ -593,7 +592,8 @@ struct MeView: View {
     /// 见 `SystemConnectionsView` 的说明。这里先把**入口**立起来，
     /// 并把当前实际状态如实写进徽标（"只读"），不假装能开关。
     private var systemSection: some View {
-        Section {
+        let c = YNTheme.palette(scheme)
+        return Section {
             NavigationLink {
                 SystemConnectionsView()
             } label: {
@@ -604,8 +604,25 @@ struct MeView: View {
                     badge: "只读"
                 )
             }
+            // 诊断与系统连接合到一段：两者回答的是同一个问题 ——
+            // "这个 App 在这台设备上现在是什么状态"。
+            // v6 把它们分成两段，于是「我」页有六段标题；
+            // v7 按「用户想改什么 / 想查什么」分段，五段刚好。
+            NavigationLink {
+                DiagnosticsView()
+            } label: {
+                YNSettingsRow(
+                    icon: "stethoscope",
+                    title: "诊断",
+                    subtitle: "构建标记、数据状态、安全基线、渠道状态；只读自查。",
+                    badge: environment.startupError == nil ? "正常" : "有错误",
+                    badgeTint: environment.startupError == nil ? nil : c.danger
+                )
+            }
         } header: {
-            Text("系统连接")
+            Text("系统")
+        } footer: {
+            Text("构建 SDK 与设计兼容模式决定系统是否渲染新外观 —— 排查外观问题时先看这两项。")
         }
     }
 
@@ -667,29 +684,6 @@ struct MeView: View {
             Text("数据")
         } footer: {
             Text("没有导出入口的数据等于不属于你。备份以自设口令加密，口令不存本机。")
-        }
-    }
-
-    // MARK: - 诊断
-
-    private var diagnosticSection: some View {
-        let c = YNTheme.palette(scheme)
-        return Section {
-            NavigationLink {
-                DiagnosticsView()
-            } label: {
-                YNSettingsRow(
-                    icon: "stethoscope",
-                    title: "诊断",
-                    subtitle: "构建标记、数据状态、安全基线、渠道状态；只读自查。",
-                    badge: environment.startupError == nil ? "正常" : "有错误",
-                    badgeTint: environment.startupError == nil ? nil : c.danger
-                )
-            }
-        } header: {
-            Text("诊断")
-        } footer: {
-            Text("构建 SDK 与设计兼容模式决定系统是否渲染新外观 —— 排查外观问题时先看这两项。")
         }
     }
 
