@@ -23,7 +23,7 @@ import Foundation
 ///   键与合并规则见 `ImageGenPreferences`；模型走「生图线路」的覆盖键
 ///   （`feature_route.image.model`），与 `ImageGenCoordinator` 实际发请求用的
 ///   `resolve(.image).model` 是同一份，不再另存 `image_gen.model`。
-///   生图设置页（`ImageGenSettingsView.save`）是唯一写入方。
+///   「用途线路 → 生图」页是唯一写入方。
 /// - **触发策略**（概率 / 冷却 / 关键词 / 模板 / 上次生图时间）→ `UserDefaults`。
 ///   本版没有 UI 暴露它们，保持 Kotlin 默认值即可。
 ///
@@ -61,7 +61,7 @@ struct ImageGenStore {
 
     /// 读取；**未配置时返回 nil**（调用方据此不触发）。
     ///
-    /// 开关 / 尺寸 / 张数 / 模型都从 `app_meta` 读 —— 与生图设置页的写入端
+    /// 开关 / 尺寸 / 张数 / 模型都从 `app_meta` 读 —— 与「用途线路 → 生图」页的写入端
     /// 共用 `ImageGenPreferences` 的键与合并规则，避免"保存了但读不到"。
     ///
     /// `@MainActor`：`AppEnvironment.shared` 是主线程隔离的；
@@ -95,7 +95,7 @@ struct ImageGenStore {
 
     /// 写入**属于 `UserDefaults` 的那部分**：触发策略与上次生图时间。
     ///
-    /// 开关 / 尺寸 / 张数 / 模型在 `app_meta`，由生图设置页负责；
+    /// 开关 / 尺寸 / 张数 / 模型在 `app_meta`，由「用途线路 → 生图」页负责；
     /// 这里不再重复写 —— 否则又会出现"两处各有一份、互相覆盖"的分歧。
     static func save(_ prefs: Prefs) {
         let d = defaults

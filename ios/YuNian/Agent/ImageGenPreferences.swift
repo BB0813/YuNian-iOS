@@ -7,11 +7,16 @@ import Foundation
 ///
 /// | 值 | 键 | 写方 | 读方 |
 /// |---|---|---|---|
-/// | 开关 | `image_gen.enabled` | 生图设置页保存 | `ImageGenStore.load()` |
-/// | 渠道 | `feature_route.image` | 生图设置页 / 用途线路页 | `ApiConfigRepository.resolve(.image)` |
-/// | 模型 | `feature_route.image.model` | 生图设置页 / 用途线路页 | 同上 |
-/// | 尺寸 | `image_gen.size` | 生图设置页 | `ImageGenStore.load()` |
-/// | 张数 | `image_gen.count` | 生图设置页 | `ImageGenStore.load()` |
+/// | 开关 | `image_gen.enabled` | 用途线路 → 生图 | `ImageGenStore.load()` |
+/// | 渠道 | `feature_route.image` | 用途线路 → 生图 | `ApiConfigRepository.resolve(.image)` |
+/// | 模型 | `feature_route.image.model` | 用途线路 → 生图 | 同上 |
+/// | 尺寸 | `image_gen.size` | 用途线路 → 生图 | `ImageGenStore.load()` |
+/// | 张数 | `image_gen.count` | 用途线路 → 生图 | `ImageGenStore.load()` |
+///
+/// ⚠️ 第 295 轮（v7）：写方从独立的「生图设置」页**并入「用途线路 → 生图」**。
+/// 那一页做的第一件事就是选渠道 + 选模型 —— 而线路页已经在做同一件事，
+/// 两页各写一遍同一套键，于是「设置页显示已保存、生图却完全用不了」
+/// 从结构上就注定发生。键名一个都没改。
 ///
 /// ⚠️ 模型**不再**另存一份 `image_gen.model`：`ImageGenCoordinator` 发请求用的
 /// 就是 `resolve(.image).model`（线路覆盖优先，其次渠道行）。另存一份只会让

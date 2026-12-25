@@ -172,7 +172,7 @@ private struct PurposeRouteDetailView: View {
                 ) {
                     // 已经是「跟随」时再点一次不该 unbind ——
                     // `unbind` 会顺手删掉 `<purpose>.model`，
-                    // 而生图设置页把模型也存在这个键上，
+                    // 而生图线路把模型也存在这个键上，
                     // 重复点击会把刚配好的生图模型清空。
                     guard resolved?.isBound == true else { return }
                     apply(nil)
@@ -595,7 +595,7 @@ private struct PurposeRouteDetailView: View {
     /// v6 有一个独立的「生图设置」页，而它做的第一件事就是
     /// **选渠道 + 选模型** —— 那正是「用途线路 → 生图」这一页已经在做的事。
     /// 两页各写一遍同一套键（`feature_route.image`、`feature_route.image.model`），
-    /// 于是「生图设置页显示已保存、生图却完全用不了」这类问题
+    /// 于是「生图设置显示已保存、生图却完全用不了」这类问题
     /// 从结构上就注定会发生。
     ///
     /// 现在线路页管**用哪家画**，这里管**画多大** —— 两件事在同一页，

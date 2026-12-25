@@ -329,15 +329,15 @@ struct GuideView: View {
 
     private func appearanceSection(_ c: YNTheme.Palette) -> some View {
         Section {
-            bullet("字号与明暗", "我 → 外观与字号：浅色 / 深色 / 跟随系统，四档聊天字号。", c)
-            bullet("气泡外观", "我 → 气泡外观：材质（柔和/半磨砂/轻玻璃）、圆润度、鼓胀、宽度、浮起感。带实时预览，调完直接生效。", c)
+            bullet("字号与明暗", "跟随系统：设置 → 辅助功能 → 显示与文字大小 → 更大字体。App 不再自带字号档。", c)
+            bullet("气泡外观", "我 → 气泡外观：材质（柔和/半磨砂/轻玻璃）、圆润度、鼓胀、宽度。带实时预览，调完直接生效。", c)
             bullet("会话列表的层级", "上排是标题与时间，下排是预览与条数。这样一眼能看出「最后说了什么」和「聊了多久」。", c)
             bullet("聊天页的「谁答的」", "助手回复头下会显示模型名；跑过工具调用时还会显示轮数。要看细节长按那条回复 → 本轮收据。", c)
             NavigationLink { AppearanceCustomizeView() } label: { linkRow("去「气泡外观」", c) }
         } header: {
             Text("外观")
         } footer: {
-            Text("配色跟随系统语义色 —— 浅色深色由系统切换，不自造色板。")
+            Text("配色跟随系统语义色 —— 浅色深色由系统切换，不自造色板。App 只留一条松石青识别色。")
         }
         .searchFilter(query, keywords: ["外观", "气泡", "字号", "深色", "浅色", "圆角", "材质", "主题"])
     }

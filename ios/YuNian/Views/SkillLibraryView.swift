@@ -19,6 +19,16 @@ import SwiftUI
 /// 后者要一套远端协议与鉴权）。页脚写明了它们将来接在哪，**不放假入口**。
 struct SkillLibraryView: View {
 
+    /// 只看这个角色的技能（全局 + 该角色私有）。`nil` = 看全部。
+    ///
+    /// ## 为什么需要
+    ///
+    /// 技能表有 `companionId` 列，仓储也有 `listVisible(to:)` ——
+    /// 但界面上**没有调用方**，于是角色页列的是所有角色的技能。
+    /// 用户在 A 的角色页看到 B 的私有技能：既是信息泄露，
+    /// 也是"这条到底是不是我的"的困惑。
+    var companionId: Int64? = nil
+
     @EnvironmentObject private var environment: AppEnvironment
     @Environment(\.colorScheme) private var scheme
 
@@ -165,7 +175,14 @@ struct SkillLibraryView: View {
     // MARK: - 数据
 
     private func reload() {
-        skills = skillRepo?.listAll() ?? []
+        // 角色页进来时只看**全局 + 该角色**的技能（仓储 `listVisible(to:)`）。
+        // 不加这个作用域时，角色页会列出**所有角色**的技能 ——
+        // 用户在 A 的页面上看到 B 的私有技能，既是信息泄露也是"这技能是我的吗"的困惑。
+        if let companionId {
+            skills = skillRepo?.listVisible(to: companionId) ?? []
+        } else {
+            skills = skillRepo?.listAll() ?? []
+        }
     }
 
     /// 仓储（数据库未就绪时为 nil —— 启动早期界面照常渲染空态，不崩）。

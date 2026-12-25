@@ -47,7 +47,14 @@ private struct YNPageChrome: ViewModifier {
     func body(content: Content) -> some View {
         content
             .listStyle(.insetGrouped)
-            .navigationBarTitleDisplayMode(.large)
+            // ⚠️ **不设** `.navigationBarTitleDisplayMode`。
+            //
+            // 系统的默认值 `.automatic` 恰好就是我们要的：
+            // 导航栈的**根页**用大标题（滚走时折叠成 inline），
+            // **push 进去的**详情页用 inline（系统「设置」里每一层都是这样）。
+            //
+            // 在这里强制 `.large` 会让所有二级页都顶着大标题 ——
+            // 而 HIG toolbars Q1 说的「large title 随滚动折叠」是**根页**的行为。
             .tint(YNTheme.palette(scheme).accent)
             .modifier(YNPageTitle(title: title))
     }

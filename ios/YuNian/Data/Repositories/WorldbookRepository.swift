@@ -58,6 +58,25 @@ struct WorldbookRepository {
         }) ?? []
     }
 
+    /// 只取某个角色可见的世界书（全局 + 该角色私有）。
+    ///
+    /// 与 `SkillRepository.listVisible(to:)` 同一口径：
+    /// `companionId IS NULL` 是全局书（所有角色都能用），
+    /// 非 NULL 是该角色私有的书。
+    ///
+    /// ⚠️ 显式传 id 才能避开 `WHERE companionId IS NULL OR companionId = ?`
+    /// 在传 nil 时读出**所有角色**私有书的问题（`list()` 就是那个无条件版）。
+    func listVisible(to companionId: Int64) -> [Book] {
+        (try? database.pool.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT id, name, json, enabled, companionId, updatedAt
+                FROM worldbooks
+                WHERE companionId IS NULL OR companionId = ?
+                ORDER BY enabled DESC, updatedAt DESC
+                """, arguments: [companionId]).map(row(from:))
+        }) ?? []
+    }
+
     /// **引擎真正会用的那一本**（全局路径）。
     ///
     /// 逐字对应 `WorldbookRuntimeSync.activeGlobalBookJson` 的查询，

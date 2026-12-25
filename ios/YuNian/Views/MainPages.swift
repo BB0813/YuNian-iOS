@@ -163,9 +163,21 @@ struct ContactsView: View {
 
     @State private var companions: [CompanionRepository.Companion] = []
     @State private var loadError: String?
-    @State private var showCreator = false
-    @State private var showCardImport = false
-    @State private var editTarget: CompanionRepository.Companion?
+    /// 通讯录的唯一弹层锚点（v7：三个 sheet 合并成一个枚举）。
+    enum ActiveSheet: Identifiable {
+        case create
+        case importCard
+        case edit(CompanionRepository.Companion)
+
+        var id: String {
+            switch self {
+            case .create: return "create"
+            case .importCard: return "import-card"
+            case .edit(let companion): return "edit-\(companion.id)"
+            }
+        }
+    }
+    @State private var activeSheet: ActiveSheet?
     /// 角色页（第 219 轮）：左滑「详情」用 Button 触发（见下方注释为什么不放 NavigationLink）。
     @State private var hubCompanionId: Int64?
     @State private var showHub = false
@@ -197,7 +209,7 @@ struct ContactsView: View {
                         } actions: {
                             VStack(spacing: YNTheme.Space.sm) {
                                 Button {
-                                    showCreator = true
+                                    activeSheet = .create
                                 } label: {
                                     Label("新建角色", systemImage: "person.badge.plus")
                                         .font(.subheadline.weight(.medium))
@@ -206,7 +218,7 @@ struct ContactsView: View {
                                 .tint(c.accent)
 
                                 Button {
-                                    showCardImport = true
+                                    activeSheet = .importCard
                                 } label: {
                                     Label("导入角色卡", systemImage: "square.and.arrow.down")
                                         .font(.subheadline.weight(.medium))
@@ -256,7 +268,7 @@ struct ContactsView: View {
                         // `Companion` 是否 Hashable 的问题。
                         .swipeActions(edge: .leading) {
                             Button {
-                                editTarget = companion
+                                activeSheet = .edit(companion)
                             } label: {
                                 Label("编辑", systemImage: "pencil")
                             }
@@ -303,10 +315,10 @@ struct ContactsView: View {
                     // 一个「+」菜单放两种建角色的方式：新建（自己写人设）/
                     // 导入角色卡（PNG 或 JSON —— 引擎早就能解析，之前两端都没有入口）
                     Menu {
-                        Button { showCreator = true } label: {
+                        Button { activeSheet = .create } label: {
                             Label("新建角色", systemImage: "person.badge.plus")
                         }
-                        Button { showCardImport = true } label: {
+                        Button { activeSheet = .importCard } label: {
                             Label("导入角色卡", systemImage: "square.and.arrow.down")
                         }
                     } label: {
@@ -314,19 +326,21 @@ struct ContactsView: View {
                     }
                 }
             }
-            .sheet(isPresented: $showCreator) {
+            // v7：**一个** sheet 锚点（枚举驱动）。
+            //
+            // 同一视图挂多个 `.sheet` 时 SwiftUI 只可靠呈现其中一个 ——
+            // 这个坑本仓在聊天页踩过两次（第 234/235 轮：「根本点不开」）。
+            // 三个入口（新建 / 导入 / 编辑）现在走同一个锚点，按枚举分支渲染。
+            .sheet(item: $activeSheet) { sheet in
                 NavigationStack {
-                    CompanionEditView(companion: nil, onSaved: reload)
-                }
-            }
-            .sheet(isPresented: $showCardImport) {
-                NavigationStack {
-                    CharacterCardImportView(onImported: reload)
-                }
-            }
-            .sheet(item: $editTarget) { target in
-                NavigationStack {
-                    CompanionEditView(companion: target, onSaved: reload)
+                    switch sheet {
+                    case .create:
+                        CompanionEditView(companion: nil, onSaved: reload)
+                    case .importCard:
+                        CharacterCardImportView(onImported: reload)
+                    case .edit(let target):
+                        CompanionEditView(companion: target, onSaved: reload)
+                    }
                 }
             }
             .confirmationDialog("删除角色「\(deleteTarget?.name ?? "")」？",

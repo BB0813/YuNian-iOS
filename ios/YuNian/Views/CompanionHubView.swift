@@ -161,7 +161,7 @@ struct CompanionHubView: View {
             }
 
             NavigationLink {
-                WorldbookLibraryView()
+                WorldbookLibraryView(companionId: companionId)
             } label: {
                 YNSettingsRow(icon: "book.closed",
                               title: "世界书",
@@ -170,7 +170,7 @@ struct CompanionHubView: View {
 
             // 第 292 轮（Aru 对齐）：角色页补齐「技能」与「对话回顾」两个直达入口。
             NavigationLink {
-                SkillLibraryView()
+                SkillLibraryView(companionId: companionId)
             } label: {
                 YNSettingsRow(icon: "wrench.and.screwdriver",
                               title: "技能",

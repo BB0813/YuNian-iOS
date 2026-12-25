@@ -16,6 +16,14 @@ import SwiftUI
 /// 本页不偷偷改用户的开关，而是**把当前生效的那本显出来 + 多本时给一键处置**。
 struct WorldbookLibraryView: View {
 
+    /// 只看这个角色的世界书（全局 + 该角色私有）。`nil` = 看全部。
+    ///
+    /// ## 为什么需要
+    ///
+    /// `worldbooks` 表有 `companionId` 列（全局书 / 角色私有书），
+    /// 但界面上没有按它过滤的入口 —— 角色页列出的是**所有角色**的书。
+    var companionId: Int64? = nil
+
     @EnvironmentObject private var environment: AppEnvironment
     @Environment(\.colorScheme) private var scheme
 
@@ -210,7 +218,10 @@ struct WorldbookLibraryView: View {
     }
 
     private func reload() {
-        books = repo?.list() ?? []
+        // 角色页进来时只看**全局 + 该角色**的书（仓储 `listVisible(to:)`）。
+        // 不加这个作用域时，角色页会列出所有角色私有的书 ——
+        // 用户在 A 的页面上看到 B 的私有设定，既是信息泄露也是"这本书是谁的"的困惑。
+        books = companionId.map { repo?.listVisible(to: $0) ?? [] } ?? (repo?.list() ?? [])
         activeBook = repo?.activeGlobalBook()
         // 归属要显示**角色名字**（不是 id）：这一列存在的意义就是"这本书给谁的"
         companionNames = (try? environment.companions?.fetchAll())?
