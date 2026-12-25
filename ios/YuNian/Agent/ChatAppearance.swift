@@ -93,7 +93,12 @@ struct ChatAppearance: Equatable {
     /// 内边距倍率 0.8–1.3。默认 1.0 = 现有 14×10。
     var paddingScale: Double = 1.0
     var width: Width = .wide
-    /// 阴影强度 0–1。默认 0.5（与现有 `YNTheme.Elevation.glow` 的观感持平）。
+    /// 阴影强度 0–1。默认 0.5。
+    ///
+    /// ⚠️ **v7 起这个字段不再有视觉作用**：气泡不再投影（内容层靠底色分层，
+    /// 见 `DESIGN.md` §8 反模式 7），于是"浮起感"无处可施。
+    /// 字段与默认值**保留**（`ChatAppearanceTests` 锁住它们，且旧存档里有这个键），
+    /// 但设置界面里的滑杆会被移除 —— 一个不生效的开关比没有开关更糟。
     var lift: Double = 0.5
 
     static let `default` = ChatAppearance()

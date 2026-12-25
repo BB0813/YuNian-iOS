@@ -146,6 +146,13 @@ private struct PurposeRouteDetailView: View {
     /// 读取失败的说明；与 `ttsLoaded == false` 一起决定界面是否显示控件。
     @State private var ttsLoadError: TtsSettingsLoadError?
     @State private var status: String?
+    // 生图参数（第 295 轮 v7）：从独立的「生图设置」页搬到这里。
+    //
+    // 键与 `ImageGenPreferences.Key` 完全一致（`image_gen.enabled/size/count`），
+    // 读取端 `ImageGenStore.load()` 读的就是它们 —— 搬家不改键，只改入口。
+    @State private var imageEnabled = false
+    @State private var imageSize = ImageGenPreferences.defaultSize
+    @State private var imageCount = 1
     /// 试听（第 208 轮）：必须由被持有的对象拿住播放器（见 `VoicePreviewer`）。
     @StateObject private var previewer = VoicePreviewer()
     /// 音色复刻的参考音频导入（第 258 轮）。
@@ -205,6 +212,10 @@ private struct PurposeRouteDetailView: View {
                      // 引擎从渠道行读模型，所以这条线路改的就是渠道本身。
                      ? "对话由推理引擎读渠道行里的模型，因此这里改的就是该渠道的模型（渠道页看到的是同一个值）。"
                      : "留空表示用该渠道的模型。填了就只对「\(purpose.title)」生效，不动渠道本身。")
+            }
+
+            if purpose == .image {
+                imageParamsSection(colors: c)
             }
 
             if purpose == .tts, resolved?.isBound == true {
@@ -575,6 +586,64 @@ private struct PurposeRouteDetailView: View {
         .buttonStyle(.plain)
     }
 
+    // MARK: - 生图参数（第 295 轮 v7：从独立的「生图设置」页搬来）
+
+    /// 画幅 / 张数 / 自动配图开关。
+    ///
+    /// ## 为什么搬到这里
+    ///
+    /// v6 有一个独立的「生图设置」页，而它做的第一件事就是
+    /// **选渠道 + 选模型** —— 那正是「用途线路 → 生图」这一页已经在做的事。
+    /// 两页各写一遍同一套键（`feature_route.image`、`feature_route.image.model`），
+    /// 于是「生图设置页显示已保存、生图却完全用不了」这类问题
+    /// 从结构上就注定会发生。
+    ///
+    /// 现在线路页管**用哪家画**，这里管**画多大** —— 两件事在同一页，
+    /// 用户不用在两个页面之间来回。
+    ///
+    /// **键一个都没改**：`image_gen.enabled/size/count`，
+    /// 读取端 `ImageGenStore.load()` 读的就是它们。
+    private func imageParamsSection(colors c: YNTheme.Palette) -> some View {
+        Section {
+            Picker("尺寸", selection: $imageSize) {
+                ForEach(ImageGenPreferences.sizeOptions, id: \.self) { option in
+                    Text(option).tag(option)
+                }
+            }
+            .pickerStyle(.menu)
+            .onChange(of: imageSize) { _, _ in saveImageParams() }
+
+            Stepper(value: $imageCount, in: 1...ImageGenClient.maxImagesPerRequest) {
+                HStack {
+                    Text("张数")
+                    Spacer()
+                    Text("\(imageCount)")
+                        .foregroundStyle(c.textSecondary)
+                        .monospacedDigit()
+                }
+            }
+            .onChange(of: imageCount) { _, _ in saveImageParams() }
+
+            Toggle("自动生图", isOn: $imageEnabled)
+                .onChange(of: imageEnabled) { _, _ in saveImageParams() }
+        } header: {
+            Text("画多大")
+        } footer: {
+            Text("「自动生图」只控制**回合末自动触发**；手动「画一张」不受它影响。下一轮生效。")
+        }
+    }
+
+    /// 写生图参数。改一个键写一次 —— 这三个键互不依赖，没有整包保存的必要。
+    private func saveImageParams() {
+        guard let repo = environment.apiConfigs else { return }
+        try? repo.setMetaValue(imageEnabled ? "1" : "0",
+                              forKey: ImageGenPreferences.Key.enabled)
+        try? repo.setMetaValue(ImageGenPreferences.normalizeSize(imageSize),
+                              forKey: ImageGenPreferences.Key.size)
+        try? repo.setMetaValue(String(ImageGenPreferences.normalizeCount(String(imageCount))),
+                              forKey: ImageGenPreferences.Key.count)
+    }
+
     private var activeSubtitle: String? {
         // `try?` + 可选链已经拍平成一层可选，只解一次（Swift 5+）。
         guard let active = try? environment.apiConfigs?.activeConfig() else { return nil }
@@ -605,6 +674,15 @@ private struct PurposeRouteDetailView: View {
         configs = (try? repo.allConfigs()) ?? []
         resolved = (try? repo.resolve(purpose: purpose)) ?? nil
         modelDraft = resolved?.isModelOverridden == true ? (resolved?.model ?? "") : ""
+        // 生图参数：键与 `ImageGenPreferences.Key` 一致，`ImageGenStore.load()` 读的就是它们。
+        if purpose == .image {
+            imageEnabled = ImageGenPreferences.isEnabled(
+                (try? repo.metaValue(forKey: ImageGenPreferences.Key.enabled)) ?? nil)
+            imageSize = ImageGenPreferences.normalizeSize(
+                (try? repo.metaValue(forKey: ImageGenPreferences.Key.size)) ?? nil)
+            imageCount = ImageGenPreferences.normalizeCount(
+                (try? repo.metaValue(forKey: ImageGenPreferences.Key.count)) ?? nil)
+        }
         if purpose == .tts, !ttsLoaded {
             switch TtsSettingsStrictLoader.load(from: repo) {
             case .success(let loaded):

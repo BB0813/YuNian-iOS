@@ -282,23 +282,23 @@ final class TurnReceiptTests: XCTestCase {
     /// 收据里存的是**引擎**的 `finished_reason`，不是服务商的 `finish_reason`。
     /// 这张表若只认后者，最常见的一轮就会把 `completed` 原样贴到用户脸上。
     func testFinishReasonTitlesCoverEngineValues() {
-        XCTAssertEqual(TurnReceiptView.finishReasonTitle("completed"), "正常结束")
-        XCTAssertEqual(TurnReceiptView.finishReasonTitle("stop"), "正常结束")
-        XCTAssertEqual(TurnReceiptView.finishReasonTitle("max_tokens"), "达到输出上限")
-        XCTAssertEqual(TurnReceiptView.finishReasonTitle("max_rounds"), "达到轮数上限")
-        XCTAssertEqual(TurnReceiptView.finishReasonTitle("max_text"), "达到文本上限")
-        XCTAssertEqual(TurnReceiptView.finishReasonTitle("confirm_pending"), "等待用户确认")
-        XCTAssertEqual(TurnReceiptView.finishReasonTitle("error"), "出错")
+        XCTAssertEqual(TurnReceipt.finishReasonTitle("completed"), "正常结束")
+        XCTAssertEqual(TurnReceipt.finishReasonTitle("stop"), "正常结束")
+        XCTAssertEqual(TurnReceipt.finishReasonTitle("max_tokens"), "达到输出上限")
+        XCTAssertEqual(TurnReceipt.finishReasonTitle("max_rounds"), "达到轮数上限")
+        XCTAssertEqual(TurnReceipt.finishReasonTitle("max_text"), "达到文本上限")
+        XCTAssertEqual(TurnReceipt.finishReasonTitle("confirm_pending"), "等待用户确认")
+        XCTAssertEqual(TurnReceipt.finishReasonTitle("error"), "出错")
     }
 
     /// 大小写不该决定用户看到中文还是英文。
     func testFinishReasonTitleIsCaseInsensitive() {
-        XCTAssertEqual(TurnReceiptView.finishReasonTitle("COMPLETED"), "正常结束")
-        XCTAssertEqual(TurnReceiptView.finishReasonTitle("Max_Tokens"), "达到输出上限")
+        XCTAssertEqual(TurnReceipt.finishReasonTitle("COMPLETED"), "正常结束")
+        XCTAssertEqual(TurnReceipt.finishReasonTitle("Max_Tokens"), "达到输出上限")
     }
 
     /// 认不出的值原样返回 —— 宁可露出原文，也不要编一个错的结论。
     func testFinishReasonTitleKeepsUnknownVerbatim() {
-        XCTAssertEqual(TurnReceiptView.finishReasonTitle("some_new_reason"), "some_new_reason")
+        XCTAssertEqual(TurnReceipt.finishReasonTitle("some_new_reason"), "some_new_reason")
     }
 }

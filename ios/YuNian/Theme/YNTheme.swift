@@ -169,21 +169,10 @@ enum YNTheme {
     // MARK: - 投影
     //
     // v7：**内容层一律不投影**（气泡、卡片、图标块都靠系统背景色差分层）。
-    // 这里只剩一处还活着：抽屉面板（**P2 删掉抽屉后整个类型删掉**）。
+    // 自绘投影至此全部清空 —— 内容层不需要它，而它一旦存在就会被滥用
+    // （"给这张卡加点层次" 是投影被加回来的最常见理由）。
     //
     // ⚠️ 描边与投影不同时出现 —— 要分层就选其中一个。
-
-    enum Elevation {
-        struct Spec {
-            let color: Color
-            let radius: CGFloat
-            let y: CGFloat
-            var x: CGFloat = 0
-        }
-
-        /// 抽屉面板：向右投影（从左推进来的，光从右上来）。
-        static let drawer = Spec(color: .black.opacity(0.18), radius: 22, y: 0, x: 10)
-    }
 
     // MARK: - 聊天气泡底色
 
@@ -233,7 +222,7 @@ enum YNTheme {
     enum Size {
         /// 列表行头像（会话 / 通讯录 / 群成员）
         static let avatarRow: CGFloat = 44
-        /// 紧凑头像（群成员选择行、抽屉行、聊天页说话人头像）
+        /// 紧凑头像（群成员选择行、聊天页说话人头像）
         static let avatarCompact: CGFloat = 30
         /// 设置页顶部个人卡
         static let avatarProfile: CGFloat = 60

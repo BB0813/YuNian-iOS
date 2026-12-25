@@ -198,13 +198,17 @@ struct AppearanceCustomizeView: View {
 
     // MARK: - 文字控制
 
-    /// 文字档位复用既有的「外观与字号」页，这里只放一个入口。
+    /// 字号现在**跟随系统的动态字体**。
     ///
-    /// 字号已经有一套完整实现（四档 + 预览），再在这里做一份会分叉 ——
-    /// 这个仓库最贵的教训之一就是"同一契约两处各自维护"。
+    /// v6 这里原本指向「我 → 外观与字号」（四档字号 + 预览）。
+    /// v7 删掉了那一页 —— HIG dark-mode Q2：
+    /// 「Avoid offering an app-specific appearance setting.」
+    /// App 自己的字号档会让用户要多调一处设置，还以为 App 没跟随系统。
+    ///
+    /// 现在只剩一句说明：要去哪里改。
     private func textControls(_ c: YNTheme.Palette) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("聊天字号在「我 → 外观与字号」里调（小 / 标准 / 大 / 特大，带预览）。")
+            Text("字号跟随系统的「设置 → 辅助功能 → 显示与文字大小 → 更大字体」。")
                 .font(.subheadline)
                 .foregroundStyle(c.textSecondary)
             Text("这里只管气泡的形状与宽度 —— 两处的改动互不影响。")

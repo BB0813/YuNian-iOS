@@ -264,6 +264,52 @@ struct TurnReceipt: Equatable {
     var estimatedChars: Int { segments.reduce(0) { $0 + $1.chars } }
 }
 
+extension TurnReceipt {
+
+    /// 引擎给的结束原因 → 人话。
+    ///
+    /// ⚠️ 这张表要跟 `AgentTurnResult.finished_reason` 的真实取值对齐
+    /// （`agent-native/src/agent.rs`）：`completed` / `max_rounds` / `max_tokens` /
+    /// `max_text` / `confirm_pending` / `state_stop` / `error`。
+    ///
+    /// 第 286 轮改：以前只认 `stop` / `length` 这些**服务商**的写法，
+    /// 而收据里存的是**引擎**的写法，于是最常见的那一轮直接把英文原文
+    /// `completed` 摆在用户面前；Issue #1 报的「结束原因显示 max_rounds」
+    /// 有一半就是这里没有映射。现在两侧写法都收，默认分支只做兜底。
+    ///
+    /// ## 为什么住在模型层而不是视图里
+    ///
+    /// v7 之前它在 `TurnReceiptView`（一个 View）。但**收据数据本身**
+    /// 就带着这个字段，解释它属于"读懂数据"的一部分 ——
+    /// 放在 View 里意味着：任何不是这个 View 的读者（比如诊断页、
+    /// 备份导出、将来的导出功能）都拿不到同一份解释，
+    /// 同一句话在不同地方会被翻译成两种说法。
+    /// （v7 那个 View 本身也已删除 —— 它只被以"无收据"构造，
+    /// 收据那一半界面永远走不到。）
+    static func finishReasonTitle(_ reason: String) -> String {
+        switch reason.lowercased() {
+        case "completed", "stop":
+            return "正常结束"
+        case "max_tokens", "length":
+            return "达到输出上限"
+        case "max_rounds":
+            return "达到轮数上限"
+        case "max_text":
+            return "达到文本上限"
+        case "tool_calls":
+            return "工具调用"
+        case "confirm_pending":
+            return "等待用户确认"
+        case "state_stop", "cancelled", "cancel", "interrupted":
+            return "已停止"
+        case "error", "failed":
+            return "出错"
+        default:
+            return reason
+        }
+    }
+}
+
 /// 请求前采集好的材料清单（与回合结束后的用量一起组成 `TurnReceipt`）。
 ///
 /// 单独一个类型，是为了让"采集"与"组装"的时序不可混淆：

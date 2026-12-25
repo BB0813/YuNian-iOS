@@ -14,8 +14,13 @@ import LocalAuthentication
 ///
 /// ## 第 254 轮新增
 /// - **App 锁**（Face ID / 设备密码）：开关在「我」页签的锁图标。
-/// - **外观接线**：读 `appearance.theme` / `appearance.fontScale`（外观设置页写入，
-///   本层只读 —— 与设置页解耦，靠键名契约）。
+///
+/// ## v7：不再有 App 内的外观开关
+/// 原先这里读 `appearance.theme` / `appearance.fontScale` 并用
+/// `.preferredColorScheme` / `.dynamicTypeSize` 强行覆盖系统外观。
+/// HIG dark-mode Q2：「Avoid offering an app-specific appearance setting.」——
+/// App 自己的外观开关让用户要多调一处设置，还以为 App 没跟随系统。
+/// v7 删掉这一层：浅色/深色跟随系统，字号跟随动态字体。
 struct RootView: View {
 
     @EnvironmentObject private var environment: AppEnvironment
@@ -30,12 +35,8 @@ struct RootView: View {
     }
 
     @State private var selection: Tab = .conversations
-    /// App 锁 + 外观偏好（本层持有；读写 `app_meta`）。
+    /// App 锁（本层持有；读写 `app_meta`）。
     @StateObject private var appLock = AppLockModel()
-    /// 外观两键的当前值（`nil` theme = 跟随系统）。
-    @State private var themeOverride: ColorScheme?
-    /// 字号档（standard 不加修饰符，所以单独存枚举而不是 ColorScheme 那种可选）。
-    @State private var fontScaleRaw: String = "standard"
 
     var body: some View {
         Group {
@@ -55,26 +56,18 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.15), value: appLock.isLocked)
-        // 外观接线（第 254 轮）：设置页只写 `app_meta` 键，这里读并应用。
-        // 用 ClosedRange 是因为 `.dynamicTypeSize` 的签名只收 RangeExpression，
-        // 单点区间 = 把档位钉死。
-        .preferredColorScheme(themeOverride)
-        .modifier(AppearanceFontScale(raw: fontScaleRaw))
-        // 三处刷新点（无推送机制，选低成本方案）：
-        //   1. scenePhase 变化（回前台 / 切后台）顺带重读 —— 从设置页改完切走再回来即生效
-        //   2. 页签切换重读 —— 用户改完外观回到「予念」页签立刻生效
-        //   3. 首次就绪（task）兜冷启动竞态
         .onChange(of: scenePhase) { _, newPhase in
             Task { await environment.refreshBadge() }
             appLock.handleScenePhase(newPhase)
-            if newPhase == .active { reloadAppearance() }
-        }
-        .onChange(of: selection) { _, _ in
-            reloadAppearance()
         }
         .task(id: environment.runtime != nil) {
             appLock.refreshEnabled(environment: environment)
-            reloadAppearance()
+            // v7：删掉旧外观键（`appearance.theme` / `appearance.fontScale`）。
+            // 只删不再读 —— 留着会让别的版本又把它们捡回来。
+            AppEnvironment.shared.apiConfigs.map { repo in
+                try? repo.setMetaValue(nil, forKey: "appearance.theme")
+                try? repo.setMetaValue(nil, forKey: "appearance.fontScale")
+            }
         }
     }
 
@@ -86,17 +79,19 @@ struct RootView: View {
     /// **C6**：可见 Tab ≤ 5 —— 现在 3 个。
     private var mainTabs: some View {
         TabView(selection: $selection) {
-            ConversationsView(
-                // 抽屉「走廊」里的两个跨 tab 动作（第 272 轮）。
+            MessagesListView(
+                // 跨 tab 动作（新建对话 → 通讯录）。
                 // tab 有几项是 RootView 的知识，视图不该自己知道。
-                onSwitchToContacts: { selection = .contacts },
-                onSwitchToMe: { selection = .me }
+                onSwitchToContacts: { selection = .contacts }
             )
-                .tabItem { Label("予念", systemImage: "bubble.left.and.bubble.right") }
+                // v7：标签名从「予念」改成「消息」——
+                // HIG toolbars Q5「Don’t title windows with your app name.」：
+                // App 名不说明内容层级，「消息」才说明这一区是什么。
+                .tabItem { Label("消息", systemImage: "bubble.left.and.bubble.right.fill") }
                 .tag(Tab.conversations)
 
             ContactsView()
-                .tabItem { Label("通讯录", systemImage: "person.2") }
+                .tabItem { Label("通讯录", systemImage: "person.2.fill") }
                 .tag(Tab.contacts)
 
             // 第 284 轮：App 锁开关交给「我」页自己的导航栏（原来是 TabView 上的悬浮层，
@@ -104,7 +99,7 @@ struct RootView: View {
             MeView(appLockEnabled: appLock.enabled,
                    appLockBusy: appLock.isAuthenticating,
                    onToggleAppLock: { appLock.toggleEnabled(environment: environment) })
-                .tabItem { Label("我", systemImage: "person.crop.circle") }
+                .tabItem { Label("我", systemImage: "person.crop.circle.fill") }
                 .tag(Tab.me)
         }
         // M6：背景延伸到底栏之下，让系统材质有东西可采样。
@@ -115,35 +110,6 @@ struct RootView: View {
         .tint(YNTheme.palette(scheme).accent)
     }
 
-    /// 从 `app_meta` 重读外观两键。
-    private func reloadAppearance() {
-        guard let repo = environment.apiConfigs else { return }
-        switch (try? repo.metaValue(forKey: "appearance.theme")) ?? nil {
-        case "light": themeOverride = .light
-        case "dark": themeOverride = .dark
-        default: themeOverride = nil
-        }
-        fontScaleRaw = (try? repo.metaValue(forKey: "appearance.fontScale")) ?? "standard"
-    }
-}
-
-// MARK: - 字号档
-
-/// 把 `appearance.fontScale` 的字符串映射成 `.dynamicTypeSize` 的钉死区间。
-///
-/// standard 不钉（跟随系统的 Dynamic Type 设置）；其余档位用单点区间钉死 ——
-/// 因为 `.dynamicTypeSize` 的签名只收 RangeExpression。
-private struct AppearanceFontScale: ViewModifier {
-    let raw: String
-
-    func body(content: Content) -> some View {
-        switch raw {
-        case "small": content.dynamicTypeSize(.medium ... .medium)
-        case "large": content.dynamicTypeSize(.xLarge ... .xLarge)
-        case "xlarge": content.dynamicTypeSize(.xxLarge ... .xxLarge)
-        default: content
-        }
-    }
 }
 
 // MARK: - App 锁

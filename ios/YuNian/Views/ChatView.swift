@@ -87,6 +87,8 @@ private struct ChatViewContent: View {
         case photo
         /// 表情选择器（第 262 轮补：sendSticker 一直没入口）。
         case sticker
+        /// 首次使用卡：「去配置渠道」。
+        case channels
 
         var id: String {
             switch self {
@@ -96,6 +98,7 @@ private struct ChatViewContent: View {
             case .ledger: return "ledger"
             case .photo: return "photo"
             case .sticker: return "sticker"
+            case .channels: return "channels"
             }
         }
     }
@@ -327,6 +330,11 @@ private struct ChatViewContent: View {
                         )
                     }
                 }
+            case .channels:
+                // 首次使用卡的那个出口：直接进渠道列表。
+                NavigationStack {
+                    ChannelListView()
+                }
             }
         }
         // 语音通话（第 290 轮）：全屏通话页与聊天共用同一个 ChatSession。
@@ -355,7 +363,7 @@ private struct ChatViewContent: View {
         // 「上下文账本」：从消息菜单打开**那一轮**的账本。
         //
         // ⚠️ 第 234 轮：菜单项已经改名「上下文账本」，但这里原先还开着旧的
-        // `TurnReceiptView` —— **名实不符**。用户看到"账本"却得到一个不同形状的页面，
+        // 旧收据视图 —— **名实不符**。用户看到"账本"却得到一个不同形状的页面，
         // 会以为"账本没做"。现在统一指到新账本；旧的「上下文选项」仍在
         // `我 → AI 能力 → 上下文与收据` 里，功能没丢。
         // ⚠️ 用 `model.companionId` 而不是 `companionId`：这一层是 `ChatViewContent`，
@@ -510,6 +518,16 @@ private struct ChatViewContent: View {
     ///
     /// ⚠️ 开场语是**通用**的，不带任何角色专属设定：
     /// 我们不知道这个角色的世界观，编造"符合人设"的开场语只会出戏。
+    /// 有没有可用的渠道（配了服务商 + 有密钥）。
+    ///
+    /// 没有它，用户在聊天页发消息只会得到一句"没有可用的 API Key" ——
+    /// 那句话告诉他**坏了**，却没说**怎么办**。
+    private var hasUsableChannel: Bool {
+        guard let repo = environment.apiConfigs,
+              let active = try? repo.activeConfig() else { return false }
+        return !environment.resolvedAPIKey(configId: active.id).isEmpty
+    }
+
     @ViewBuilder
     private func openingState(colors c: YNTheme.Palette) -> some View {
         VStack(spacing: YNTheme.Space.xl) {
@@ -527,6 +545,18 @@ private struct ChatViewContent: View {
                     .foregroundStyle(c.textSecondary)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 300)
+            }
+
+            // v7：**首次使用的内联卡**。
+            //
+            // HIG onboarding Q1「design a flow that's fast, fun, and optional」+ Q3
+            // 「Postpone nonessential setup flows」—— 不做全屏引导，
+            // 只在**真正需要的那一刻**（没渠道却在聊天）给一张能点的卡。
+            //
+            // Q2 说得更准：「Consider providing a collection of context-specific tips
+            // instead of a single onboarding flow」—— 情境提示优于统一引导流。
+            if !hasUsableChannel {
+                noChannelCard(c)
             }
 
             // 开场语用系统分组列表的卡片样式（不是自造胶囊）。
@@ -570,6 +600,44 @@ private struct ChatViewContent: View {
         }
         .padding(.horizontal, YNTheme.Space.xl)
         .frame(maxWidth: .infinity)
+    }
+
+    /// 「还没配渠道」的内联卡 —— 一个动作就能解决。
+    ///
+    /// ⚠️ 它是**可点的**，不是一句说明：点了直接进「我 → 模型渠道」。
+    /// 一个没有出路的提示（"请先配置 API Key"）比没有提示更糟 ——
+    /// 用户知道坏了，却不知道下一步按哪里。
+    private func noChannelCard(_ c: YNTheme.Palette) -> some View {
+        VStack(alignment: .leading, spacing: YNTheme.Space.sm) {
+            Label("还没有可用的模型渠道", systemImage: "exclamationmark.triangle.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(c.warning)
+
+            Text("配一个服务商和密钥，它才能回复你。")
+                .font(.footnote)
+                .foregroundStyle(c.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button {
+                // 这一页在导航栈里，「我」是另一个 tab ——
+                // 弹一个 sheet 指过去最直接，不用猜 tab 在哪。
+                activeSheet = .channels
+            } label: {
+                Text("去配置渠道")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(c.accent)
+                    .frame(minHeight: YNTheme.Size.hitTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("打开模型渠道设置")
+        }
+        .frame(maxWidth: 340, alignment: .leading)
+        .padding(YNTheme.Space.lg)
+        .background(
+            c.fill,
+            in: RoundedRectangle(cornerRadius: YNTheme.Radius.container, style: .continuous)
+        )
     }
 
     /// 开场语：**通用**、口语、不预设角色设定（见 `openingState` 的说明）。

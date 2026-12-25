@@ -228,7 +228,7 @@ struct GuideView: View {
             bullet("长按任意一条回复 → 「本轮收据」", "看这一轮模型到底收到了什么：材料片段与字数、下发了哪些工具、哪些被跳过及原因、供应商回执的 token。", c)
             bullet("「跳过与说明」是最有用的一节", "「它怎么忘了」通常不是记性问题，而是某一段根本没送进去 —— 收据会直接写出来。", c)
             bullet("两种口径不要相加", "本机估算按字数、供应商回执是真实 token，含缓存命中等差异，只能分别看。", c)
-            NavigationLink { TurnReceiptView(receipt: nil) } label: { linkRow("去「上下文与收据」（含历史条数、记忆注入上限两个选项）", c) }
+            NavigationLink { ContextSettingsView() } label: { linkRow("去「上下文」（含历史条数、记忆注入上限两个选项）", c) }
         } header: {
             Text("模型每轮看了什么")
         }
@@ -298,7 +298,7 @@ struct GuideView: View {
         Section {
             bullet("群聊怎么说话", "你发一句，群里每个角色会**依次**回应，彼此能看到对方的发言。不是同时抢话。", c)
             bullet("谁先开口", "每轮会轮转 —— 上一轮排在前面的挪到队尾。所以不会永远同一个人先说话。", c)
-            bullet("怎么建群", "左滑抽屉「走廊」→ 群聊 → 建一个群。至少选 2 位角色。", c)
+            bullet("怎么建群", "消息页右上角「＋」→ 新建群聊。至少选 2 位角色。", c)
             bullet("删群会怎样", "群和里面的消息一起消失，**成员角色本身不受影响**。", c)
             NavigationLink { GroupListView() } label: { linkRow("去「群聊」", c) }
         } header: {

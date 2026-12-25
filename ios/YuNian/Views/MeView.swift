@@ -72,6 +72,7 @@ struct MeView: View {
                 // 配好了「模型渠道」行的右侧就写着服务商名。
 
                 profileCard
+                conversationSection
                 aiSection
                 systemSection
                 dataSection
@@ -79,12 +80,10 @@ struct MeView: View {
                 aboutSection
             }
             .listStyle(.insetGrouped)
-            // ⚠️ 第 222 轮第二次修正：页头交回**系统大标题**。
-            // 所以三个页签统一用系统 `.largeTitle`（34pt 粗体，量级一致、几何由系统保证）。
-            // 原来挂在页头上的版本号与渠道状态，移进下面的个人卡（那里本来就是身份位）。
-            // 导航栏标题留空：页头已经有大标题。
-            .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
+            // v7：自绘页头已删，标题交回**系统大标题**
+            // （HIG toolbars Q1：large title 会随滚动自己折叠成 inline）。
+            .navigationTitle("我")
+            .navigationBarTitleDisplayMode(.large)
             .toolbar { appLockToolbar }
             .task {
                 loadOnce()
@@ -243,8 +242,97 @@ struct MeView: View {
         ownerNameNotice = "已清除无法读取的旧称呼，可以重新设置。"
     }
 
+    // MARK: - 对话
+
+    /// 「对话」段：改变**它怎么说话、什么时候出现、长什么样**。
+    ///
+    /// ## 为什么与「AI 能力」分开
+    ///
+    /// v6 只有一段「AI 能力」，里面混着两类完全不同的东西：
+    /// 「模型渠道 / 用途线路 / MCP」是**管道**（请求怎么发出去），
+    /// 「回复语言 / 病娇模式 / 气泡外观 / 表情库」是**内容与呈现**。
+    /// 一段 14 行的大杂烩里，用户要找"改语气的设置"得先跳过一半管道配置。
+    ///
+    /// v7 按**用户想改什么**分段，而不是按实现分组。
+    private var conversationSection: some View {
+        let c = YNTheme.palette(scheme)
+        return Section {
+            // 病娇模式（第 262 轮，BACKLOG B13）。
+            //
+            // ## 为什么放在这里
+            // 它和「回复语言」是同一类：**改变模型这一轮怎么表现**，
+            // 而不是改界面。放在语言设置旁边，用户能理解"这是对话风格"。
+            //
+            // ## 为什么要有说明文字
+            // 这个开关**确实改变行为**（角色对关系的假设变了），
+            // 不是换个措辞。不写清楚，用户打开后会以为 App 出问题。
+            // 同时明说三条底线 —— 这是角色扮演，不是情感操纵。
+            Section {
+                Toggle(isOn: Binding(
+                    get: { YandereMode.isEnabled(environment.apiConfigs) },
+                    set: { newValue in
+                        try? YandereMode.setEnabled(newValue, repo: environment.apiConfigs)
+                        environment.syncRuntimeConfig()
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("病娇模式")
+                        Text("角色会更黏人、容易吃醋，用试探而不是施压的方式表达在意。")
+                            .font(.caption)
+                            .foregroundStyle(c.textTertiary)
+                    }
+                }
+            } footer: {
+                Text("这是角色扮演的语气倾向，不改变真实关系里的健康边界。开启后对下一轮对话生效。")
+            }
+
+            // 第 270 轮：气泡的形状与宽度。
+            NavigationLink {
+                AppearanceCustomizeView()
+            } label: {
+                YNSettingsRow(
+                    icon: "bubble.left.and.bubble.right",
+                    title: "气泡外观",
+                    subtitle: "材质、圆润度、鼓胀与宽度，带实时预览。"
+                )
+            }
+
+            // 第 227 轮：通知与提醒（角标 / 回复完成提醒 / 每日提醒）。
+            // 放在「对话」组里是因为它决定"它会不会在你不看的时候出现"，
+            // 属于陪伴体验的一部分；开关本身在系统连接那种"配置"语义之外。
+            NavigationLink {
+                NotificationSettingsView()
+            } label: {
+                YNSettingsRow(
+                    icon: "bell.badge",
+                    title: "通知与提醒",
+                    subtitle: "角标显示未读、回复跑完提醒你、每天固定时间提醒。",
+                    badge: notificationBadge
+                )
+            }
+
+            NavigationLink {
+                StickerLibraryView()
+            } label: {
+                YNSettingsRow(
+                    icon: "face.smiling",
+                    title: "表情库",
+                    subtitle: "导入表情并命名 —— 名称决定标签，模型按标签挑表情。",
+                    // ⚠️ 第 226 轮：这里原先显示 `stickerTagsSummary`（**标签数**），
+                    // 而它只在 `syncRuntimeConfig()` 里被赋值（发消息前 / 改渠道后才跑）
+                    // → 刚开机会显示 `—`，用户反馈"有时候正常有时候不正常"。
+                    // 现在显示**张数**（这才是"表情总数"），并在下面 `.task` 里按需刷新。
+                    badge: environment.stickerCount.map { "\($0) 张" } ?? "—"
+                )
+            }
+        } header: {
+            Text("对话")
+        }
+    }
+
     // MARK: - AI 能力
 
+    /// 「AI 能力」段：改变**请求怎么发出去**（管道）与**模型能看到什么**（素材）。
     private var aiSection: some View {
         let c = YNTheme.palette(scheme)
         return Section {
@@ -315,80 +403,6 @@ struct MeView: View {
                 )
             }
 
-            // 病娇模式（第 262 轮，BACKLOG B13）。
-            //
-            // ## 为什么放在这里
-            // 它和「回复语言」是同一类：**改变模型这一轮怎么表现**，
-            // 而不是改界面。放在语言设置旁边，用户能理解"这是对话风格"。
-            //
-            // ## 为什么要有说明文字
-            // 这个开关**确实改变行为**（角色对关系的假设变了），
-            // 不是换个措辞。不写清楚，用户打开后会以为 App 出问题。
-            // 同时明说三条底线 —— 这是角色扮演，不是情感操纵。
-            Section {
-                Toggle(isOn: Binding(
-                    get: { YandereMode.isEnabled(environment.apiConfigs) },
-                    set: { newValue in
-                        try? YandereMode.setEnabled(newValue, repo: environment.apiConfigs)
-                        environment.syncRuntimeConfig()
-                    }
-                )) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("病娇模式")
-                        Text("角色会更黏人、容易吃醋，用试探而不是施压的方式表达在意。")
-                            .font(.caption)
-                            .foregroundStyle(c.textTertiary)
-                    }
-                }
-            } header: {
-                Text("对话风格")
-            } footer: {
-                Text("这是角色扮演的语气倾向，不改变真实关系里的健康边界。开启后对下一轮对话生效。")
-            }
-
-            // 外观与字号（浅色/深色 + 四档字号）。
-            //
-            // 放在「回复语言」旁边：这一组里唯二**不改变模型行为**的入口 ——
-            // 它们只改界面呈现。用户带着"字太小了""晚上太刺眼"这类问题来，
-            // 最先翻的就是这组纯偏好项。
-            // 存储走 `app_meta` 的 `appearance.*` 键，由对话页接线方读取应用；
-            // 生效时机是"重启对话页后完全生效"，页面里有如实说明。
-            NavigationLink {
-                AppearanceSettingsView(environment: environment)
-            } label: {
-                YNSettingsRow(
-                    icon: "paintpalette",
-                    title: "外观与字号",
-                    subtitle: "浅色/深色/跟随系统，四档聊天字号。"
-                )
-            }
-
-            // 第 270 轮：气泡的形状与宽度。与上面那项分工明确 ——
-            // 那个管字号与明暗，这个只管气泡本身（材质/圆角/鼓胀/宽度/浮起感）。
-            NavigationLink {
-                AppearanceCustomizeView()
-            } label: {
-                YNSettingsRow(
-                    icon: "bubble.left.and.bubble.right",
-                    title: "气泡外观",
-                    subtitle: "材质、圆润度、鼓胀、宽度与浮起感，带实时预览。"
-                )
-            }
-
-            // 第 227 轮：通知与提醒（角标 / 回复完成提醒 / 每日提醒）。
-            // 放在「AI 能力」组里是因为它决定"它会不会在你不看的时候出现"，
-            // 属于陪伴体验的一部分；开关本身在系统连接那种"配置"语义之外。
-            NavigationLink {
-                NotificationSettingsView()
-            } label: {
-                YNSettingsRow(
-                    icon: "bell.badge",
-                    title: "通知与提醒",
-                    subtitle: "角标显示未读、回复跑完提醒你、每天固定时间提醒。",
-                    badge: notificationBadge
-                )
-            }
-
             // 第 277 轮：角色主动留言（打开 App 时补发，iOS 无后台常驻）。
             NavigationLink {
                 ProactiveSettingsView()
@@ -400,35 +414,12 @@ struct MeView: View {
                 )
             }
 
-            // 第 251 轮：生图设置。
+            // ⚠️ v7：原来的「生图设置」独立页**删掉了**，并入「用途线路 → 生图」。
             //
-            // 为什么必须有这一页：「画一张」的入口早就有了，但**永远画不出图** ——
-            // 生图走 `feature_route.image` 指向的渠道，而 iOS 没有任何界面能绑这条路由，
-            // 于是 `Deps.imageModel` 恒为空串，请求体是 `{"model": "", …}`，任何服务端都拒。
-            NavigationLink {
-                ImageGenSettingsView(environment: environment)
-            } label: {
-                YNSettingsRow(
-                    icon: "paintbrush.pointed",
-                    title: "生图设置",
-                    subtitle: "选哪家渠道画、用什么模型、画多大。不配这个「画一张」用不了。"
-                )
-            }
-
-            NavigationLink {
-                StickerLibraryView()
-            } label: {
-                YNSettingsRow(
-                    icon: "face.smiling",
-                    title: "表情库",
-                    subtitle: "导入表情并命名 —— 名称决定标签，模型按标签挑表情。",
-                    // ⚠️ 第 226 轮：这里原先显示 `stickerTagsSummary`（**标签数**），
-                    // 而它只在 `syncRuntimeConfig()` 里被赋值（发消息前 / 改渠道后才跑）
-                    // → 刚开机会显示 `—`，用户反馈"有时候正常有时候不正常"。
-                    // 现在显示**张数**（这才是"表情总数"），并在下面 `.task` 里按需刷新。
-                    badge: environment.stickerCount.map { "\($0) 张" } ?? "—"
-                )
-            }
+            // 那一页做的第一件事就是选渠道 + 选模型 —— 而线路页已经在做同一件事，
+            // 两页各写一遍同一套键（`feature_route.image` / `.model`），
+            // 于是「设置页显示已保存、生图却完全用不了」从结构上就注定发生。
+            // 现在：线路页管「用哪家画」，同一页里也管「画多大」。
 
             // 第 207 轮（P1）：上下文与收据。
             //
@@ -436,12 +427,12 @@ struct MeView: View {
             // 而**上下文选项**（历史条数 / 短期记忆上限）需要有个固定的家 ——
             // 放在能看到它效果的那一页旁边，改完立刻能在材料清单里看到差别。
             NavigationLink {
-                TurnReceiptView(receipt: nil)
+                ContextSettingsView()
             } label: {
                 YNSettingsRow(
                     icon: "list.bullet.rectangle",
-                    title: "上下文与收据",
-                    subtitle: "看模型每一轮实际收到了什么，并调历史条数与记忆注入上限。"
+                    title: "上下文",
+                    subtitle: "调历史条数与记忆注入上限 —— 下一回合生效。"
                 )
             }
 
