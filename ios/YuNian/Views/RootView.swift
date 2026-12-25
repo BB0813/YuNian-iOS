@@ -64,7 +64,10 @@ struct RootView: View {
             appLock.refreshEnabled(environment: environment)
             // v7：删掉旧外观键（`appearance.theme` / `appearance.fontScale`）。
             // 只删不再读 —— 留着会让别的版本又把它们捡回来。
-            AppEnvironment.shared.apiConfigs.map { repo in
+            //
+            // ⚠️ 用注入的 `environment` 而不是 `AppEnvironment.shared`：
+            // 单测里注入的是临时库，用 shared 会写到别的库去。
+            if let repo = environment.apiConfigs {
                 try? repo.setMetaValue(nil, forKey: "appearance.theme")
                 try? repo.setMetaValue(nil, forKey: "appearance.fontScale")
             }
