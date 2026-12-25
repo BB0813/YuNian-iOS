@@ -105,8 +105,13 @@ struct ImageViewer: View {
                     Image(systemName: "xmark")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(.white)
+                        // 视觉是 40pt 的圆，但**命中区撑到 44pt**（HIG C4）——
+                        // 图标周围的透明区域不接收点击。
                         .frame(width: 40, height: 40)
                         .background(.black.opacity(0.45), in: Circle())
+                        .frame(minWidth: YNTheme.Size.hitTarget,
+                               minHeight: YNTheme.Size.hitTarget)
+                        .contentShape(Circle())
                 }
                 .accessibilityLabel("关闭")
 
@@ -118,8 +123,13 @@ struct ImageViewer: View {
                     Image(systemName: "square.and.arrow.down")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(.white)
+                        // 视觉是 40pt 的圆，但**命中区撑到 44pt**（HIG C4）——
+                        // 图标周围的透明区域不接收点击。
                         .frame(width: 40, height: 40)
                         .background(.black.opacity(0.45), in: Circle())
+                        .frame(minWidth: YNTheme.Size.hitTarget,
+                               minHeight: YNTheme.Size.hitTarget)
+                        .contentShape(Circle())
                 }
                 .accessibilityLabel("保存到相册")
             }
