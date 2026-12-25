@@ -156,6 +156,9 @@ ios/_apple-docs/text2/
 ios/_apple-docs/text3/
 ios/_apple-docs/_fetch*.py
 ios/_apple-docs/extract*.py
+# 第 295 轮：`fetch_hig.py` 的本地产物（31 页原始 JSON + 每页全文）。
+# 入库的只有它生成的摘要 `hig-2026-12-25.md`，原文不整份复制。
+ios/_apple-docs/raw-hig/
 
 # 本地迁移交接材料（不属于代码仓库）
 /MIGRATION-PROMPT.md

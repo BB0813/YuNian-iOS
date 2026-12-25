@@ -48,26 +48,29 @@
 ### 导航层（系统 toolbar）
 
 - leading：系统返回按钮；
-- principal：44pt 头像 + 角色名；生成中副标题“正在输入…”；
-- trailing：详情按钮（V1 无详情页时不展示）；
+- principal：角色名 + 状态行（生成中显示”正在输入…”）；点标题进角色页；
+- trailing：详情/更多按钮（V1 无详情页时不展示）；
 - 禁止自绘 toolbar 背景；由系统管理 Liquid Glass / scroll edge effect。
 
 ### 内容层（禁止 Liquid Glass）
 
 - `ScrollView` + `LazyVStack`；
 - 助手消息左对齐，用户消息右对齐；
-- 消息不是“每条一个大卡片”：正文只包裹内容宽度；
-- 用户气泡用 accent；助手气泡用标准 `Material`/surface；
+- 消息不是”每条一个大卡片”：正文只包裹内容宽度；
+- **用户气泡 = `accentFill` 底 + 白字；对方气泡 = `systemGray5` 底 + `label` 字**；
+  两者**都不带投影**（v7 删掉了 v6 的气泡光晕与投影）；
 - 相邻同角色消息缩小间距，角色切换/时间段放大间距；
 - REASONING 是过程态，不进入普通消息视觉层级。
 
 ### 输入控制层
 
-- 使用 `safeAreaInset(edge: .bottom)` 提供输入区域；它不是自绘导航 bar，不使用 Liquid Glass 背景；
+- 输入栏是**普通 `VStack` 内的固定控件区**（不是 `.safeAreaInset`、不是 `.safeAreaBar`）：
+  本仓已实测三轮「点不开」（第 244/248/249 轮），`.safeAreaBar` 里的按钮命中区不可靠；
+  输入栏自己补 `.safeAreaPadding(.bottom)` 让开 Home 指示条。详见 `DESIGN.md` §4.3。
 - 多行 `TextField(axis: .vertical)`，上限约 5 行；
 - 草稿为空：发送 disabled；生成中且有内容：发送仍可用（未来接消息队列前 V1 暂时防重入）；
 - 生成中显示明确停止按钮；发送/停止命中区 ≥44×44pt；
-- 不显示无实现的 + / 相册 / 语音 / 表情按钮。
+- 附件 / 语音 / 文本框 / 发送 四件套，一行不超过三个控件（HIG layout「no more than three buttons that contain glyphs」）。
 
 ## 4. 状态机
 
@@ -121,10 +124,11 @@ stopping
 
 ## 7. 真机验收
 
-- 首次进入：标题、头像、最近历史正确；无历史时没有紫色大插画或卡片空态。
+- 首次进入：标题、状态、最近历史正确；无历史时没有大插画或卡片空态，而是 `ContentUnavailableView` 式的空态 + 明确的出路。
 - 键盘：输入区随键盘移动；多行增长；点击消息区收键盘；不遮住最后一条。
 - 发送：点击后用户文本即时出现、draft 清空、typing 立即出现。
 - 流式：正文稳定增长；滚动到底时跟随；阅读旧消息时不抢位置。
 - 停止：停止按钮可见可点；部分正文不消失；状态最终收束。
-- 错误：无 API / 网络失败有明确文本且可关闭。
-- 无障碍：最大 Dynamic Type、VoiceOver、Reduce Motion、Reduce Transparency、高对比模式逐项验证。
+- 错误：无 API / 网络失败有明确文本且可关闭（内联，不弹窗）。
+- 气泡：用户气泡 accentFill 底白字、对方气泡 systemGray5 底，**两者都无投影**，浅色深色各自成立。
+- 无障碍：最大 Dynamic Type、VoiceOver、Reduce Motion、Reduce Transparency、**增强对比度**逐项验证。

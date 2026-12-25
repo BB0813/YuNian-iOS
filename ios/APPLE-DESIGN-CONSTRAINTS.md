@@ -24,10 +24,15 @@ https://developer.apple.com/tutorials/data/<文档路径>.json
 |---|---|
 | [`_apple-docs/hig.md`](_apple-docs/hig.md) | HIG 设计层：10/10 必抓页 + 5 页补充，625 行 |
 | [`_apple-docs/liquid-glass.md`](_apple-docs/liquid-glass.md) | Liquid Glass 技术层：29 篇 JSON，925 行 |
-| `_apple-docs/raw*/`、`_apple-docs/text*/` | 抓取到的原始 JSON 与抽取文本 |
-| `_apple-docs/_fetch*.py`、`extract*.py` | 抓取与抽取脚本（可重跑验证） |
+| [`_apple-docs/hig-2026-12-25.md`](_apple-docs/hig-2026-12-25.md) | **第 295 轮（v7 重构）**：31 页 HIG + 62 条逐字引文，按「页面 → 原文 → 中文要点」组织；由 `ios/Tools/fetch_hig.py` 生成，可重跑复核 |
+| `_apple-docs/raw*/`、`_apple-docs/text*/` | 抓取到的原始 JSON 与抽取文本（gitignore，不入库） |
 
 两份摘录中每条规则的格式都是：**来源 URL / 逐字英文原文 / 中文要点 / 对本工程的约束**。
+
+> **第 295 轮新增的可复核路径**：`ios/Tools/fetch_hig.py` 会重新抓取这 31 页，
+> 并逐条核对 `hig-2026-12-25.md` 里每一条引文是否仍逐字存在于当次抓到的原文中。
+> **定位不到即以非零退出码失败** —— 于是「文档里写的英文句子」与「Apple 现在写的句子」
+> 之间有了一条可重跑的核对路径，Apple 改原文时会立刻暴露，而不是等下次有人读文档才发现。
 
 ### 0.2 抓取失败项的如实记录
 
@@ -174,8 +179,29 @@ Apple HIG `materials` 原文：
 | # | 规则 | 类型 | 依据 |
 |---|---|---|---|
 | I1 | 图标必须是**未遮罩的 1024×1024 分层源文件**；不得预切圆角、不得预加高光/投影 | 必须 | HIG `app-icons` |
-| I2 | **禁止**图标内含文字或 Apple 硬件图形 | 禁止 | HIG `app-icons` |
+| I2 | **禁止**图标内含文字（除非是品牌必需的单字母记忆符）；**禁止** Apple 硬件产品图形 | 禁止 | HIG `app-icons` |
 | I3 | 用 **Icon Composer** 组合与预览（系统负责遮罩、模糊、反射、折射、投影、高光） | 必须 | `Adopting` |
+
+> **I2 的准确表述（第 295 轮修正）**：Apple 原文是
+> "Include text only when it’s essential to your experience or brand. Text in icons doesn’t support accessibility or localization, is often too small to read easily, and can make an icon appear cluttered."
+> —— 这是**限制**（只在品牌必需时允许），不是"一律禁止文字"。
+> 本仓的选择是保守的一侧：**当前图标里的「予念」二字属于品牌必需**（App 名的记忆符），
+> 因此不因这条规则而删字；「去文字 + 分层变体」需要美术稿，不是工程问题。
+> 见 `_apple-docs/hig-2026-12-25.md` → `app-icons Q2`。
+
+---
+
+## 2.7 v7 重构的两条偏离（如实记录，不静默）
+
+第 295 轮做 v7 全量重构时，有两条 Apple 规则本仓**没有完全遵守**。
+按本文件第 5 节的规矩，偏离必须写下来、写明依据与复核方式，而不是悄悄绕过去。
+
+| # | 偏离 | Apple 原文 | 本仓理由与复核 |
+|---|---|---|---|
+| D1 | **聊天页隐藏标签栏** | HIG `tab-bars`：「Make sure the tab bar is visible when people navigate to different sections of your app. If you hide the tab bar, people can forget which area of the app they're in. The exception is when a modal view covers the tab bar.」 | 输入栏 + 键盘 + 标签栏三层 chrome 同时在场，纵向空间被吃掉约 80pt，聊天是沉浸场景。返回上一层时标签栏自动恢复。**复核**：模拟器上从会话返回，确认标签栏回来。 |
+| D2 | **输入栏不注册 `.safeAreaBar`**（用普通 `VStack` + `.safeAreaPadding(.bottom)` + `.bar` 材质） | 本文件 M4：「若确需自绘 bar，注册滚动边缘效果必须用 `.safeAreaBar(edge:)`，不得用 `.safeAreaInset`」 | 两条理由：① `.safeAreaBar` 是 **iOS 26+ API**，本工程部署目标 **iOS 17.0**，走不了单路径；② 本仓已实测三轮失败 —— 第 244/248/249 轮「点不开」，第 236 轮「输入栏活在 `safeAreaBar` 里，那里的按钮命中区不可靠」。**复核**：`ComposerAttachButton.swift` 顶部的失败史表；若上游修好命中区，可重新评估。 |
+
+> 这两条偏离的原文出处见 `_apple-docs/hig-2026-12-25.md` → `tab-bars Q2` 与 `layout Q4`。
 
 ---
 
