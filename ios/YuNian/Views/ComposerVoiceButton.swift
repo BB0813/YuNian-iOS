@@ -103,7 +103,9 @@ struct VoiceInputStrip: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .background(
-            colors.surface.opacity(0.7),
+            // v7：不用运行时透明度（深色下混出来几乎不可见，且不响应「降低透明度」）。
+            // 系统 `tertiarySystemFill` 是不透明的系统填充色。
+            colors.fill,
             in: RoundedRectangle(cornerRadius: YNTheme.Radius.composer, style: .continuous)
         )
     }

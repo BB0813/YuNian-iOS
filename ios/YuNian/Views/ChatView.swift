@@ -42,7 +42,6 @@ private struct ChatViewContent: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @State private var isNearBottom = true
     @State private var unseenCount = 0
@@ -197,7 +196,7 @@ private struct ChatViewContent: View {
                     .padding(.top, YNTheme.Space.sm)
             }
 
-            ChatComposer(model: model, colors: c, reduceTransparency: reduceTransparency)
+            ChatComposer(model: model, colors: c)
                 // 普通 VStack 不会自动让开 Home 指示条（safeAreaBar 会），
                 // 不补这一行输入框底部会被压住一截。
                 .safeAreaPadding(.bottom)
@@ -1384,7 +1383,10 @@ private struct MessageBubble: View {
                         .foregroundStyle(isUser ? colors.onAccent : colors.textPrimary)
                     Text("点按播放")
                         .font(.caption2)
-                        .foregroundStyle(isUser ? colors.onAccent.opacity(0.8) : colors.textTertiary)
+                        // v7：层级靠**字号**（caption2）而不是透明度 ——
+                        // 白字压 accentFill 时 0.8 的不透明度会把对比度从 7.00 拉到 5.13，
+                        // 深色下不达本仓的 7:1 底线。
+                        .foregroundStyle(isUser ? colors.onAccent : colors.textTertiary)
                 }
             }
             .padding(12)
@@ -1576,7 +1578,6 @@ private struct MessageBubble: View {
 private struct ChatComposer: View {
     @ObservedObject var model: ChatViewModel
     let colors: YNTheme.Palette
-    let reduceTransparency: Bool
 
     @FocusState private var focused: Bool
 
@@ -1664,7 +1665,12 @@ private struct ChatComposer: View {
         }
         .padding(8)
         .background(
-            colors.surface.opacity(0.6),
+            // v7：**不用运行时透明度**。
+            // `surface.opacity(0.6)` 在深色下混出来是 #111112 ——
+            // 对聊天底（纯黑）只有 1.11:1，几乎看不见；
+            // 而且它不响应「降低透明度」（A1 要求半透明背景必须变不透明）。
+            // 系统 `tertiarySystemFill` 本身就是不透明的系统填充色，层级也对。
+            colors.fill,
             in: RoundedRectangle(cornerRadius: YNTheme.Radius.composer, style: .continuous)
         )
     }

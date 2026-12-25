@@ -79,13 +79,17 @@ struct ImageViewer: View {
         .statusBarHidden(!showControls)
         .animation(.easeInOut(duration: 0.2), value: showControls)
         .overlay(alignment: .bottom) {
+            // v7：**没有会自动消失的浮层提示**。
+            // 原来是「黑胶囊 + 2 秒后自己走」—— 对需要多读一会儿的人不友好
+            // （HIG accessibility Q1：Prefer dismissing views with an explicit action），
+            // 而且胶囊是自绘的：同一个 App 里浮层提示有三种形状。
+            //
+            // 现在是内联提示块 + 显式关闭按钮，形状与全 App 的 `YNInlineNotice` 一致。
             if let savedToast {
-                Text(savedToast)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-                    .background(.black.opacity(0.72), in: Capsule())
+                YNInlineNotice(text: savedToast,
+                               kind: .info,
+                               onDismiss: { self.savedToast = nil })
+                    .padding(.horizontal, YNTheme.Space.lg)
                     .padding(.bottom, 90)
                     .transition(.opacity)
             }
@@ -216,11 +220,12 @@ struct ImageViewer: View {
         }
     }
 
+    /// 显示一条操作结果。
+    ///
+    /// ⚠️ **不再自动消失**（v7）：它停在原地直到用户关掉它，
+    /// 或下一次操作替换掉它。「已保存到相册」这种结果
+    /// 用户可能正在看图、没注意到弹出的东西 —— 2 秒后自己消失等于没说。
     private func flash(_ text: String) {
         withAnimation { savedToast = text }
-        Task {
-            try? await Task.sleep(for: .seconds(2))
-            withAnimation { savedToast = nil }
-        }
     }
 }
