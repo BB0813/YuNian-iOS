@@ -54,7 +54,41 @@ final class SpeechTranscriber: NSObject, ObservableObject {
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
-    private let engine = AVAudioEngine()
+
+    /// 音频引擎**每一轮新建、这一轮结束就释放**（第 296 轮修的崩溃）。
+    ///
+    /// ## 为什么不能复用同一个引擎
+    ///
+    /// 实测崩溃栈（模拟器 iOS 27.2，两条路径栈完全一致 ——
+    /// 语音通话与普通语音输入都崩）：
+    ///
+    /// ```
+    /// SpeechTranscriber.start(locale:callMode:)
+    ///  → -[AVAudioEngine inputNode]              ← getter
+    ///  → AVAudioEngineImpl::UpdateInputNode(bool)
+    ///  → -[AVAudioNode inputFormatForBus:]
+    ///  → AUInterfaceBaseV3::Uninitialize()
+    ///  → -[AUAudioUnit deallocateRenderResources]
+    ///  → AURemoteIO::Cleanup()                    ← 阻塞的 RPC
+    ///  → _ReportRPCTimeout → abort(SIGABRT)
+    /// ```
+    ///
+    /// `engine.inputNode` 这个 getter 不是「取个属性」：它会检查当前音频会话的
+    /// 格式与节点上已挂的 IO 单元是否还匹配，不匹配就**当场把旧 IO 单元拆掉重建**
+    /// （`UpdateInputNode` → `Uninitialize` → `deallocateRenderResources`）。
+    /// 而拆单元要走 CoreAudio 的 RPC —— 那一趟 RPC 在会话类别刚被改过时可能永远不回，
+    /// 9 秒后 CoreAudio 自己判定死锁并 abort 整个 App。
+    ///
+    /// 跨轮复用引擎 = 每轮 `start()` 都要拆一次上一轮的 IO 单元 = 反复踩这条 RPC。
+    /// 改成「一轮一个引擎、这轮结束就扔」，`inputNode` getter 每轮都是第一次访问，
+    /// 没有旧单元可拆 —— 那条 RPC 根本不会发生。
+    ///
+    /// 顺带修掉的第二个隐患：摘 tap 时不再走 `engine.inputNode` getter，
+    /// 而是用**缓存的节点引用**（`inputNode` 属性）。getter 本身就是上面那条
+    /// 拆除路径的入口，摘 tap 也不该碰它。
+    private var engine: AVAudioEngine?
+    /// 本轮 `installTap` 用的那个输入节点（第 296 轮）。
+    private var inputNode: AVAudioInputNode?
     private var hasTap = false
     private let log = Logger(subsystem: "com.yunian.ai", category: "speech")
     /// 通话静音：为 true 时 tap 不再往识别请求里塞音频（等于把麦克风静音，引擎照常跑）。
@@ -125,7 +159,13 @@ final class SpeechTranscriber: NSObject, ObservableObject {
         self.request = request
 
         // 5. 音频输入
+        // ⚠️ 第 296 轮：引擎每轮新建。复用引擎会在下一轮 `engine.inputNode` 时
+        //    触发旧 IO 单元的拆除 RPC，模拟器上那次 RPC 挂死 → abort 整个 App。
+        //    详见 `engine` 属性上的说明。
+        let engine = AVAudioEngine()
         let input = engine.inputNode
+        self.engine = engine
+        self.inputNode = input
         if callMode && !input.isVoiceProcessingEnabled {
             // 输入端的语音处理（AEC / 降噪）。失败不致命：仍能听，只是可能收到自己的播报。
             do {
@@ -137,6 +177,7 @@ final class SpeechTranscriber: NSObject, ObservableObject {
         let format = input.outputFormat(forBus: 0)
         // ⚠️ 采样率为 0 时 installTap 会崩（模拟器/无麦克风设备会这样）
         guard format.sampleRate > 0 else {
+            stopEngine()
             state = .unavailable("拿不到麦克风输入")
             return
         }
@@ -228,10 +269,19 @@ final class SpeechTranscriber: NSObject, ObservableObject {
     }
 
     private func stopEngine() {
-        if engine.isRunning { engine.stop() }
+        // ⚠️ 第 296 轮：摘 tap 用**缓存的节点引用**，不再走 `engine.inputNode` getter。
+        //    那个 getter 会触发 IO 单元的拆除（`UpdateInputNode` → `deallocateRenderResources`
+        //    → `AURemoteIO::Cleanup()`），而那次 CoreAudio RPC 在会话类别刚改过时可能挂死，
+        //    9 秒后 abort 整个 App。详见 `engine` 属性上的说明。
         if hasTap {
-            engine.inputNode.removeTap(onBus: 0)
+            inputNode?.removeTap(onBus: 0)
             hasTap = false
+        }
+        inputNode = nil
+        if let engine {
+            if engine.isRunning { engine.stop() }
+            // 引擎这一轮就用完了 —— 释放掉，下一轮 `start()` 会新建一个。
+            self.engine = nil
         }
         request = nil
         task = nil
