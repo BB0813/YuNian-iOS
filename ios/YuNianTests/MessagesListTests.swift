@@ -165,6 +165,31 @@ final class MessagesListTests: XCTestCase {
         XCTAssertEqual(items.count, 2, "空白查询 = 不过滤")
     }
 
+    /// 名字排序**不能**跟着设备语言环境漂。
+    ///
+    /// 第 295 轮 CI 上踩到过：实现用的是 `localizedStandardCompare`，
+    /// 它按**当前设备 locale** 排 —— 中文系统上按拼音、英文系统上退回码点序。
+    /// 于是同一份列表在两种设备上顺序不同，而且测试在两种环境下结果不同
+    /// （本机中文环境通过，CI 的英文环境失败）。
+    ///
+    /// 现在排序 locale 钉死为 `zh-Hans`，所以这条断言在任何环境下都成立。
+    func testNameOrderDoesNotDependOnDeviceLocale() {
+        let zh = MessagesListItem.nameOrderForTest("甲", "乙")
+        // 甲(jiā) 在 乙(yǐ) 之前 —— 拼音序，不是 Unicode 码点序（乙 U+4E59 < 甲 U+7532）。
+        XCTAssertTrue(zh, "甲必须在乙之前（拼音序）")
+        XCTAssertFalse(MessagesListItem.nameOrderForTest("乙", "甲"))
+    }
+
+    /// 同名项的相对顺序也必须稳定（`sorted` 不保证稳定）。
+    func testSameNameItemsHaveStableOrder() {
+        let items = MessagesListItem.merge(
+            chats: [chatRow(id: 2, name: "同名", at: nil), chatRow(id: 1, name: "同名", at: nil)],
+            groups: [], summaries: [:],
+            filter: .all, query: "")
+        XCTAssertEqual(items.map(\.id), ["chat-1", "chat-2"],
+                       "同名项必须按 id 兜底排序，否则每次刷新顺序会跳")
+    }
+
     // MARK: - 置顶 / 免打扰的群作用域
 
     /// 群的置顶与免打扰必须**单独存** —— 群 id 与角色 id 都从 1 开始，

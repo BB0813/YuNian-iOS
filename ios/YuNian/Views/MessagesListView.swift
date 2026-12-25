@@ -118,14 +118,44 @@ enum MessagesListItem: Identifiable {
             case (nil, _?): return false
             case (_?, nil): return true
             // 同为"没消息"时按名字排，让顺序**稳定**（否则每次刷新列表都在跳）。
-            //
-            // ⚠️ 用 `localizedStandardCompare` 而不是 `<`：
-            // `<` 比的是 Unicode 码点，"乙"(U+4E59) 会排在 "甲"(U+7532) 前面 ——
-            // 汉字的码点顺序与读音顺序无关，用户看到的是"甲乙丙丁"被排成"乙丙丁甲"。
-            // `localizedStandardCompare` 按当前语言环境排，中文下即拼音序。
-            default: return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            default: return Self.nameOrder(lhs, rhs)
             }
         }
+    }
+
+    /// 名字之间的先后。
+    ///
+    /// ## 为什么不能直接用 `<`
+    ///
+    /// `<` 比的是 Unicode 码点，"乙"(U+4E59) 会排在 "甲"(U+7532) 前面 ——
+    /// 汉字的码点顺序与读音顺序无关，用户看到的是"甲乙丙丁"被排成"乙丙丁甲"。
+    ///
+    /// ## 为什么不能直接用 `localizedStandardCompare`
+    ///
+    /// 它用的是**当前设备的语言环境** —— 同一份列表在中文系统的设备上按拼音排，
+    /// 在英文系统的设备上退回码点序。同一屏内容在不同用户手机上顺序不同，
+    /// 而且**测试在两种环境下结果不同**（第 295 轮 CI 上就踩到了：
+    /// 本机中文环境通过，CI 的英文环境失败）。
+    ///
+    /// 这里把 locale **钉死**为简体中文：App 的内容全是中文名，
+    /// 排序口径就该是固定的，不该跟着设备设置漂。
+    /// 名字先后（供测试直接断言）。
+    static func nameOrderForTest(_ lhs: String, _ rhs: String) -> Bool {
+        let compared = lhs.compare(rhs, options: [.caseInsensitive], range: nil,
+                                  locale: Locale(identifier: "zh-Hans"))
+        if compared != .orderedSame { return compared == .orderedAscending }
+        return lhs < rhs
+    }
+
+    private static func nameOrder(_ lhs: MessagesListItem, _ rhs: MessagesListItem) -> Bool {
+        let compared = lhs.name.compare(rhs.name,
+                                       options: [.caseInsensitive],
+                                       range: nil,
+                                       locale: Locale(identifier: "zh-Hans"))
+        if compared != .orderedSame { return compared == .orderedAscending }
+        // 同名（比较器说"无差别"）：再按 id 兜底 ——
+        // `sorted` 不保证稳定，不给兜底键的话同名项的相对顺序会随运行时变化。
+        return lhs.id < rhs.id
     }
 }
 
